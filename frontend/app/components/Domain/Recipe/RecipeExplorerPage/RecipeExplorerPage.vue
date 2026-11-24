@@ -9,6 +9,14 @@
     />
     <v-divider />
     <v-container class="mt-6 px-md-6 pb-16">
+      <v-row v-if="isOwnGroup" class="justify-end mb-4">
+        <v-btn
+          :to="`/g/${groupSlug}/recipes/trash`"
+          variant="text"
+        >
+          {{ $t("recipe.view-trash") }}
+        </v-btn>
+      </v-row>
       <RecipeCardSection
         v-if="ready"
         class="mt-n5"

@@ -40,7 +40,14 @@ from mealie.routes._base.routers import MealieCrudRoute, UserAPIRouter
 from mealie.schema.cookbook.cookbook import CookBookOut
 from mealie.schema.make_dependable import make_dependable
 from mealie.schema.recipe import RecipeOut, ScrapeRecipe, ScrapeRecipeData
-from mealie.schema.recipe.recipe import RecipeCreate, RecipeDraft, RecipeLastMade, RecipeSummary, RecipeUrlBulkCreate
+from mealie.schema.recipe.recipe import (
+    RecipeCreate,
+    RecipeDraft,
+    RecipeLastMade,
+    RecipePagination,
+    RecipeSummary,
+    RecipeUrlBulkCreate,
+)
 from mealie.schema.recipe.recipe_asset import RecipeAsset
 from mealie.schema.recipe.recipe_organizers import CategoryDraft, TagDraft
 from mealie.schema.recipe.recipe_scraper import ScrapeRecipeAI, ScrapeRecipeTest
@@ -628,6 +635,20 @@ class RecipeController(BaseRecipeController):
         # Response is returned directly, to avoid validation and improve performance
         return JSONBytes(content=json_compatible_response)
 
+    @router.get("/trash", response_model=RecipePagination)
+    def get_trash(
+        self,
+        request: Request,
+        q: PaginationQuery = Depends(make_dependable(PaginationQuery)),
+    ) -> RecipePagination:
+        response = self.service.get_deleted(q)
+        query_params = q.model_dump() | {**request.query_params}
+        response.set_pagination_guides(
+            router.url_path_for("get_trash"),
+            {key: value for key, value in query_params.items() if value is not None},
+        )
+        return response
+
     @router.get("/suggestions", response_model=RecipeSuggestionResponse)
     def suggest_recipes(
         self,
@@ -825,7 +846,7 @@ class RecipeController(BaseRecipeController):
 
     @router.delete("/{slug}", response_model=RecipeOut)
     def delete_one(self, slug: str):
-        """Deletes a recipe by slug"""
+        """Moves a recipe to the trash"""
         try:
             recipe = self.service.delete_one(slug)
         except Exception as e:
@@ -840,6 +861,23 @@ class RecipeController(BaseRecipeController):
                 message=self.t("notifications.generic-deleted", name=recipe.name),
             )
 
+        return recipe
+
+    @router.post("/{slug}/restore", response_model=RecipeOut)
+    def restore_one(self, slug: str) -> RecipeOut:
+        """Restores a recipe from the trash"""
+        try:
+            recipe = self.service.restore_one(slug)
+        except Exception as e:
+            self.handle_exceptions(e)
+            raise
+
+        self.publish_event(
+            event_type=EventTypes.recipe_updated,
+            document_data=EventRecipeData(operation=EventOperation.update, recipe_slug=recipe.slug),
+            group_id=recipe.group_id,
+            household_id=recipe.household_id,
+        )
         return recipe
 
     # ==================================================================================================================

@@ -1,5 +1,6 @@
 import re
 import warnings
+from time import perf_counter
 
 # pyrdfa3 is no longer being updated and has docstrings that emit syntax warnings
 warnings.filterwarnings(
@@ -11,13 +12,20 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import Response
 from fastapi.routing import APIRoute
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from starlette.middleware.sessions import SessionMiddleware
 
 from mealie.core.config import get_app_settings
+from mealie.core.metrics import (
+    HTTP_REQUEST_DURATION,
+    HTTP_REQUESTS,
+    REGISTRY,
+)
 from mealie.core.root_logger import get_logger
 from mealie.core.settings import branding
 from mealie.core.settings.static import APP_VERSION
@@ -30,25 +38,7 @@ from mealie.services.scheduler import SchedulerRegistry, SchedulerService, tasks
 
 settings = get_app_settings()
 
-description = """
-Mealie is a web application for managing your recipes, meal plans, and shopping lists. This is the Restful
-API interactive documentation that can be used to explore the API. If you're justing getting started with
-the API and want to get started quickly, you can use the
-[API Usage | Mealie Docs](https://docs.mealie.io/documentation/getting-started/api-usage/)
-as a reference for how to get started.
-
-
-If you have any questions or comments about mealie, please use the discord server to talk to the developers or other
-community members. If you'd like to file an issue, please use the
-[GitHub Issue Tracker | Mealie](https://github.com/mealie-recipes/mealie/issues/new/choose)
-
-
-## Helpful Links
-- [Home Page](https://mealie.io)
-- [Documentation](https://docs.mealie.io)
-- [Discord](https://discord.gg/QuStdQGSGK)
-- [Demo](https://demo.mealie.io)
-"""
+description = "Homelab Recipes is a private recipe manager for creating, organizing, and sharing recipes."
 
 logger = get_logger()
 
@@ -104,7 +94,7 @@ async def lifespan_fn(_: FastAPI) -> AsyncGenerator[None]:
 
 
 app = FastAPI(
-    title="Mealie",
+    title="Homelab Recipes",
     description=description,
     version=APP_VERSION,
     docs_url=settings.DOCS_URL,
@@ -129,6 +119,54 @@ if not settings.PRODUCTION:
     )
 
 register_debug_handler(app)
+
+
+@app.middleware("http")
+async def observe_requests(request: Request, call_next):
+    if request.url.path.rstrip("/") == "/metrics":
+        return await call_next(request)
+
+    start = perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception as error:
+        route = request.scope.get("route")
+        route_path = getattr(route, "path", "unmatched")
+        duration = perf_counter() - start
+        HTTP_REQUESTS.labels(request.method, "500", route_path).inc()
+        HTTP_REQUEST_DURATION.labels(request.method, route_path).observe(duration)
+        logger.error(
+            "http_request_failed",
+            extra={
+                "http_method": request.method,
+                "http_route": route_path,
+                "http_status_code": 500,
+                "duration_seconds": duration,
+                "http_exception_type": type(error).__name__,
+            },
+        )
+        raise
+
+    route = request.scope.get("route")
+    route_path = getattr(route, "path", "unmatched")
+    duration = perf_counter() - start
+    HTTP_REQUESTS.labels(request.method, str(response.status_code), route_path).inc()
+    HTTP_REQUEST_DURATION.labels(request.method, route_path).observe(duration)
+    logger.info(
+        "http_request",
+        extra={
+            "http_method": request.method,
+            "http_route": route_path,
+            "http_status_code": response.status_code,
+            "duration_seconds": duration,
+        },
+    )
+    return response
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics() -> Response:
+    return Response(generate_latest(REGISTRY), media_type=CONTENT_TYPE_LATEST)
 
 
 async def start_scheduler():

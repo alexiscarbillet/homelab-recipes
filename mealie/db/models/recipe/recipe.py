@@ -147,6 +147,7 @@ class RecipeModel(SqlAlchemyBase, BaseMixins):
     # Time Stamp Properties
     date_added: FilterableColumn[date | None] = mapped_column(sa.Date, default=get_utc_today)
     date_updated: FilterableColumn[datetime | None] = mapped_column(NaiveDateTime)
+    deleted_at: FilterableColumn[datetime | None] = mapped_column(NaiveDateTime, index=True)
 
     made_by: Mapped[list[Household]] = orm.relationship(
         "Household", secondary=HouseholdToRecipe.__tablename__, back_populates="made_recipes"

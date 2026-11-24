@@ -4,7 +4,7 @@
   <BaseDialog
     v-model="recipeDeleteDialog"
     bottom-sheet
-    :title="$t('recipe.delete-recipe')"
+    :title="$t('recipe.move-to-trash')"
     color="error"
     :icon="$globals.icons.alertCircle"
     can-confirm

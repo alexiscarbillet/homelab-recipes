@@ -22,7 +22,7 @@ from mealie.repos.repository_factory import AllRepositories
 from mealie.repos.repository_generic import RepositoryGeneric
 from mealie.schema import mapper
 from mealie.schema.household.household import HouseholdOut, HouseholdRecipeUpdate
-from mealie.schema.recipe.recipe import RecipeCreate, RecipeDraft, RecipeOut, create_recipe_slug
+from mealie.schema.recipe.recipe import RecipeCreate, RecipeDraft, RecipeOut, RecipePagination, create_recipe_slug
 from mealie.schema.recipe.recipe_ingredient import (
     IngredientFoodCreate,
     IngredientFoodSave,
@@ -35,6 +35,7 @@ from mealie.schema.recipe.recipe_settings import RecipeSettings
 from mealie.schema.recipe.recipe_step import RecipeStep
 from mealie.schema.recipe.recipe_timeline_events import RecipeTimelineEventCreate, TimelineEventType
 from mealie.schema.recipe.request_helpers import RecipeDuplicate
+from mealie.schema.response.pagination import PaginationQuery
 from mealie.schema.user.user import PrivateUser, UserRatingSave
 from mealie.services._base_service import BaseService
 from mealie.services.household_services.household_service import HouseholdService
@@ -791,14 +792,20 @@ class RecipeService(RecipeServiceBase):
                 msg = "You do not have permission to delete all of these recipes."
             raise exceptions.PermissionDenied(msg)
 
-        data = self.group_recipes.delete_many(recipe_slugs)
-        for r in data:
-            try:
-                self.delete_assets(r)
-            except Exception:
-                self.logger.exception(f"Failed to delete recipe assets for {r.slug}")
+        return self.group_recipes.soft_delete_many(recipe_slugs)
 
-        return data
+    def get_deleted(self, pagination: PaginationQuery) -> RecipePagination:
+        owner_id = None if self.user.admin else self.user.id
+        return self.group_recipes.get_deleted_page(pagination, owner_id=owner_id)
+
+    def restore_one(self, recipe_slug: str) -> RecipeOut:
+        if not self.can_delete([recipe_slug]):
+            raise exceptions.PermissionDenied("You do not have permission to restore this recipe.")
+
+        recipe = self.group_recipes.restore_deleted(recipe_slug)
+        if recipe is None:
+            raise exceptions.NoEntryFound("Recipe not found.")
+        return recipe
 
     # =================================================================
     # Recipe Template Methods

@@ -20,6 +20,7 @@ from mealie.db.models.recipe.tool import Tool
 from mealie.db.models.users.user_to_recipe import UserToRecipe
 from mealie.db.models.users.users import User
 from mealie.pkgs import cache
+from mealie.schema._mealie import MealieModel
 from mealie.schema.cookbook.cookbook import CookBookOut
 from mealie.schema.recipe import RecipeOut
 from mealie.schema.recipe.recipe import RecipeDraft, RecipePagination, RecipeSummary, create_recipe_slug
@@ -35,6 +36,9 @@ from .repository_generic import HouseholdRepositoryGeneric
 class RepositoryRecipes(RecipeSuggestionMixin, HouseholdRepositoryGeneric[RecipeOut, RecipeModel]):
     user_id: UUID4 | None = None
     _last_made_household_id: UUID4 | None = None
+
+    def _query(self, override_schema: type[MealieModel] | None = None, with_options=True):
+        return super()._query(override_schema, with_options).where(self.model.deleted_at.is_(None))
 
     @property
     def column_aliases(self) -> dict[str, sa.ColumnElement]:
@@ -180,11 +184,12 @@ class RepositoryRecipes(RecipeSuggestionMixin, HouseholdRepositoryGeneric[Recipe
 
     def delete(self, value, match_key: str | None = None) -> RecipeOut:
         match_key = match_key or self.primary_key
-        recipe_in_db = self._query_one(value, match_key)
+        query = super()._query().filter_by(**self._filter_builder(**{match_key: value}))
+        recipe_in_db = self.session.execute(query).unique().scalars().one()
         return self._delete_recipe(recipe_in_db)
 
     def delete_many(self, values: Iterable) -> list[RecipeOut]:
-        query = self._query().filter(self.model.slug.in_(values)).filter_by(**self._filter_builder())
+        query = super()._query().filter(self.model.slug.in_(values)).filter_by(**self._filter_builder())
         recipes_in_db = self.session.execute(query).unique().scalars().all()
         results: list[RecipeOut] = []
 
@@ -383,7 +388,10 @@ class RepositoryRecipes(RecipeSuggestionMixin, HouseholdRepositoryGeneric[Recipe
     ) -> RecipePagination:
         # Copy this, because calling methods (e.g. tests) might rely on it not getting mutated
         pagination_result = pagination.model_copy()
-        q = sa.select(self.model).filter(self.model.household_id.is_not(None))
+        q = sa.select(self.model).filter(
+            self.model.household_id.is_not(None),
+            self.model.deleted_at.is_(None),
+        )
 
         fltr = self._filter_builder()
         q = q.filter_by(**fltr)
@@ -447,6 +455,63 @@ class RepositoryRecipes(RecipeSuggestionMixin, HouseholdRepositoryGeneric[Recipe
             total_pages=total_pages,
             items=items,
         )
+
+    def get_deleted_page(self, pagination: PaginationQuery, owner_id: UUID4 | None = None) -> RecipePagination:
+        pagination_result = pagination.model_copy()
+        query = sa.select(self.model).filter_by(**self._filter_builder())
+        query = query.filter(self.model.deleted_at.is_not(None))
+        if owner_id is not None:
+            query = query.filter(self.model.user_id == owner_id)
+        if not pagination_result.order_by:
+            pagination_result.order_by = "deleted_at"
+
+        query, count, total_pages = self.add_pagination_to_query(query, pagination_result)
+        query = query.options(*RecipeSummary.loader_options())
+        data = self.session.execute(query).scalars().unique().all()
+
+        return RecipePagination(
+            page=pagination_result.page,
+            per_page=pagination_result.per_page,
+            total=count,
+            total_pages=total_pages,
+            items=[RecipeSummary.model_validate(item) for item in data],
+        )
+
+    def soft_delete_many(self, recipe_slugs: list[str]) -> list[RecipeOut]:
+        query = sa.select(self.model).filter_by(**self._filter_builder())
+        query = query.filter(self.model.slug.in_(recipe_slugs), self.model.deleted_at.is_(None))
+        recipes = self.session.execute(query).scalars().unique().all()
+        if len(recipes) != len(set(recipe_slugs)):
+            raise HTTPException(status_code=404, detail="Recipe not found.")
+
+        deleted_at = datetime.now(UTC).replace(tzinfo=None)
+        for recipe in recipes:
+            recipe.deleted_at = deleted_at
+
+        try:
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+
+        recipes_by_slug = {recipe.slug: recipe for recipe in recipes}
+        return [self.schema.model_validate(recipes_by_slug[slug]) for slug in recipe_slugs]
+
+    def restore_deleted(self, recipe_slug: str) -> RecipeOut | None:
+        query = sa.select(self.model).filter_by(**self._filter_builder())
+        query = query.filter(self.model.slug == recipe_slug, self.model.deleted_at.is_not(None))
+        recipe = self.session.execute(query).scalars().one_or_none()
+        if recipe is None:
+            return None
+
+        recipe.deleted_at = None
+        try:
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+
+        return self.schema.model_validate(recipe)
 
     @staticmethod
     def _recipes_using_foods(foods: Sequence[UUID4 | str]) -> sa.ColumnElement:
@@ -519,7 +584,10 @@ class RepositoryRecipes(RecipeSuggestionMixin, HouseholdRepositoryGeneric[Recipe
 
     def get_random(self, limit=1) -> list[RecipeOut]:
         stmt = (
-            sa.select(RecipeModel).filter(RecipeModel.household_id.is_not(None)).order_by(sa.func.random()).limit(limit)
+            sa.select(RecipeModel)
+            .filter(RecipeModel.household_id.is_not(None), RecipeModel.deleted_at.is_(None))
+            .order_by(sa.func.random())
+            .limit(limit)
         )  # Postgres and SQLite specific
         if self.group_id:
             stmt = stmt.filter(RecipeModel.group_id == self.group_id)
@@ -529,7 +597,11 @@ class RepositoryRecipes(RecipeSuggestionMixin, HouseholdRepositoryGeneric[Recipe
         return [self.schema.model_validate(x) for x in self.session.execute(stmt).scalars().all()]
 
     def get_by_slug(self, group_id: UUID4, slug: str) -> RecipeOut | None:
-        stmt = sa.select(RecipeModel).filter(RecipeModel.group_id == group_id, RecipeModel.slug == slug)
+        stmt = sa.select(RecipeModel).filter(
+            RecipeModel.group_id == group_id,
+            RecipeModel.slug == slug,
+            RecipeModel.deleted_at.is_(None),
+        )
         dbrecipe = self.session.execute(stmt).scalars().one_or_none()
         if dbrecipe is None:
             return None

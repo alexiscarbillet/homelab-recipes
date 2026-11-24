@@ -1,7 +1,7 @@
 services:
   mailpit:
     image: axllent/mailpit:latest
-    container_name: mealie_dev_mailpit
+    container_name: homelab_recipes_dev_mailpit
     restart: no
     environment:
       - "MP_SMTP_AUTH_ACCEPT_ANY=true"
@@ -10,7 +10,7 @@ services:
       - "8025:8025"
       - "1025:1025"
   postgres:
-    container_name: mealie_dev_postgres
+    container_name: homelab_recipes_dev_postgres
     image: postgres:15
     restart: no
     ports:

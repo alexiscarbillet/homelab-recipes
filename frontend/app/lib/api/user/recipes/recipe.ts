@@ -38,6 +38,7 @@ const prefix = "/api";
 const routes = {
   recipesCreate: `${prefix}/recipes/create`,
   recipesBase: `${prefix}/recipes`,
+  recipesTrash: `${prefix}/recipes/trash`,
   recipesSuggestions: `${prefix}/recipes/suggestions`,
   recipesTestScrapeUrl: `${prefix}/recipes/test-scrape-url`,
   recipesCreateUrl: `${prefix}/recipes/create/url/stream`,
@@ -50,6 +51,7 @@ const routes = {
   recipesTimelineEvent: `${prefix}/recipes/timeline/events`,
 
   recipesRecipeSlug: (recipe_slug: string) => `${prefix}/recipes/${recipe_slug}`,
+  recipesRecipeSlugRestore: (recipe_slug: string) => `${prefix}/recipes/${recipe_slug}/restore`,
   recipesRecipeSlugImage: (recipe_slug: string) => `${prefix}/recipes/${recipe_slug}/image`,
   recipesRecipeSlugAssets: (recipe_slug: string) => `${prefix}/recipes/${recipe_slug}/assets`,
   recipesRecipeSlugAssetsUrl: (recipe_slug: string) => `${prefix}/recipes/${recipe_slug}/assets/url`,
@@ -114,6 +116,16 @@ export class RecipeAPI extends BaseCRUDAPI<RecipeCreate, RecipeOut, RecipeDraft,
 
   async search(rsq: RecipeSearchQuery) {
     return await this.requests.get<PaginationData<RecipeSummary>>(route(routes.recipesBase, rsq));
+  }
+
+  async getTrash(page = 1, perPage = 50) {
+    return await this.requests.get<PaginationData<RecipeSummary>>(
+      route(routes.recipesTrash, { page, perPage }),
+    );
+  }
+
+  async restore(recipeSlug: string) {
+    return await this.requests.post<RecipeOut>(routes.recipesRecipeSlugRestore(recipeSlug), {});
   }
 
   async getSuggestions(q: RecipeSuggestionQuery, foods: string[] | null = null, tools: string[] | null = null) {

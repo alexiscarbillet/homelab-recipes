@@ -95,6 +95,8 @@ class RepositoryHousehold(GroupRepositoryGeneric[HouseholdOut, Household]):
             stmt = select(func.count(model.id)).where(model.group_id == group_id)
             if filter_household:
                 stmt = stmt.where(model.household_id == household_id)
+            if model is RecipeModel:
+                stmt = stmt.where(RecipeModel.deleted_at.is_(None))
             return self.session.scalar(stmt)
 
         return HouseholdStatistics(

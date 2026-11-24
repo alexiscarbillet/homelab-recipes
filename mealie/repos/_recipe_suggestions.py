@@ -347,7 +347,10 @@ class RecipeSuggestionMixin:
         ingredients_alias = orm.aliased(RecipeIngredientModel)
         tools_alias = orm.aliased(Tool)
 
-        q = sa.select(self.model).filter(self.model.household_id.is_not(None))
+        q = sa.select(self.model).filter(
+            self.model.household_id.is_not(None),
+            self.model.deleted_at.is_(None),
+        )
         fltr = self._filter_builder()
         q = q.filter_by(**fltr)
 
