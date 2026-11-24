@@ -1,16 +1,23 @@
 # homelab-recipes
 
-Self-hosted recipe manager. Inspiration: Mealie, Norish, and openCook; this is a clean custom project, not a fork.
+Private homelab recipe manager based on Mealie. The upstream application is
+imported into this repository so its recipe editor, URL importer, and
+ingredient/tag workflows can be adapted to the requirements below.
 
-## Scope
+## Requirements
+
 - Create and edit recipes with photos and optional source URLs.
-- Add cooking notes, tweaks, and ratings to each recipe.
-- Tag recipes and filter by ingredient or tag.
-- Soft-delete and restore recipes.
+- Store recipe-specific cooking notes, tweaks, and ratings.
+- Tag recipes and filter by ingredients or tags.
+- Soft-delete recipes and allow restoration.
 
 ## Operations
-- Expose Prometheus metrics at `/metrics`.
-- Emit structured JSON logs for VictoriaLogs.
 
-## Status
-Repository starter; application implementation is pending.
+The custom app will expose Prometheus metrics at `/metrics` and emit structured
+JSON logs for VictoriaLogs.
+
+## Upstream and license
+
+This repository imports [Mealie](https://github.com/mealie-recipes/mealie),
+version 3.31.0 from the `mealie-next` branch. Its AGPL-3.0-only license and
+copyright notices are retained in [`LICENSE`](./LICENSE).
