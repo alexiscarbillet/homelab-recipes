@@ -24,7 +24,7 @@
     "@mdi/js": "^7.4.47",
     "@nuxt/fonts": "^0.11.4",
     "@nuxtjs/i18n": "^10.7.0",
-    "@vite-pwa/nuxt": "^0.10.6",
+    "@vite-pwa/nuxt": "^2.0.5",
     "@vueuse/core": "^12.7.0",
     "@vueuse/shared": "^14.3.0",
     "axios": "^1.8.1",
