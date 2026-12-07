@@ -4,3 +4,13 @@ allowBuilds:
   json-editor-vue: true
   unrs-resolver: true
   vue-demi: true
+minimumReleaseAgeExclude:
+  - glob@14.0.8
+  - tar@8.1.4
+overrides:
+  glob: 14.0.8
+  js-yaml: 4.3.2
+  minimatch@>=11.0.0 <11.0.10: 11.0.10
+  node-forge: 1.4.4
+  tar: 8.1.4
+  tinypool: 2.2.0
