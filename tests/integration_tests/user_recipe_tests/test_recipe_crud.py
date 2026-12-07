@@ -1584,7 +1584,7 @@ def test_recipe_recursion_same_recipe_twice(api_client: TestClient, unique_user:
 
 
 def test_recipe_reference_deleted(api_client: TestClient, unique_user: TestUser):
-    """Test that when a referenced recipe is deleted, the parent recipe remains intact."""
+    """When a referenced recipe is deleted, the parent recipe stays intact."""
     database = unique_user.repos
 
     food = database.ingredient_foods.create(
@@ -1642,11 +1642,21 @@ def test_recipe_reference_deleted(api_client: TestClient, unique_user: TestUser)
     assert response.status_code == 200
     recipe_a_data = json.loads(response.text)
 
-    # The ingredient with the deleted reference should still exist but with no valid reference
+    # A trashed recipe can be restored, so the parent keeps its reference meanwhile
     assert len(recipe_a_data["recipeIngredient"]) == 2
     assert recipe_a_data["recipeIngredient"][0]["note"] == "ingredient 1"
     assert recipe_a_data["recipeIngredient"][1]["note"] == "ingredient 2"
-    # The referenced recipe should be None or not present since it was deleted
+    assert recipe_a_data["recipeIngredient"][0]["referencedRecipe"]["id"] == str(recipe_b.id)
+
+    # Once recipe_b is removed for good, the ingredient stays but loses its reference
+    _purge_recipe(unique_user, recipe_b.slug)
+    response = api_client.get(recipe_a_url, headers=unique_user.token)
+    assert response.status_code == 200
+    recipe_a_data = json.loads(response.text)
+
+    assert len(recipe_a_data["recipeIngredient"]) == 2
+    assert recipe_a_data["recipeIngredient"][0]["note"] == "ingredient 1"
+    assert recipe_a_data["recipeIngredient"][1]["note"] == "ingredient 2"
     assert recipe_a_data["recipeIngredient"][0]["referencedRecipe"] is None
 
 
