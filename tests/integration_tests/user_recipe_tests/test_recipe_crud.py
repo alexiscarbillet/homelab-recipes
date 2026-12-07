@@ -17,6 +17,7 @@ from pytest import MonkeyPatch
 from recipe_scrapers._schemaorg import SchemaOrg
 from recipe_scrapers.plugins import SchemaOrgFillPlugin
 from slugify import slugify
+from sqlalchemy.exc import NoResultFound
 
 import mealie.services.recipe.recipe_service as recipe_service_module
 import mealie.services.scraper.recipe_scraper as recipe_scraper_module
@@ -55,6 +56,17 @@ from tests.utils.helpers import parse_sse_events
 from tests.utils.recipe_data import get_recipe_test_cases
 
 recipe_test_data = get_recipe_test_cases()
+
+
+def _purge_recipe(user: TestUser, slug: str) -> None:
+    """Remove a recipe for good, trashed or not, so its slug is free for the next test.
+
+    Deleting through the API only moves a recipe to the trash, and a trashed recipe keeps its slug.
+    """
+    try:
+        user.repos.recipes.delete(slug, match_key="slug")
+    except NoResultFound:
+        pass
 
 
 @pytest.fixture(scope="module")
@@ -155,7 +167,7 @@ def test_create_by_url(
             lambda *_: "TEST_IMAGE",
         )
 
-        api_client.delete(api_routes.recipes_slug(recipe_data.expected_slug), headers=unique_user.token)
+        _purge_recipe(unique_user, recipe_data.expected_slug)
 
         response = api_client.post(
             api_routes.recipes_create_url,
@@ -201,7 +213,7 @@ def test_create_by_html_or_json(
     )
 
     recipe_data = recipe_test_data[0]
-    api_client.delete(api_routes.recipes_slug(recipe_data.expected_slug), headers=unique_user.token)
+    _purge_recipe(unique_user, recipe_data.expected_slug)
 
     data = recipe_data.html_file.read_text()
     if use_json:
@@ -272,7 +284,7 @@ def test_create_by_url_stream_done(
 
     monkeypatch.setattr(RecipeDataService, "scrape_image", scrape_image)
 
-    api_client.delete(api_routes.recipes_slug(recipe_data.expected_slug), headers=unique_user.token)
+    _purge_recipe(unique_user, recipe_data.expected_slug)
 
     response = api_client.post(
         api_routes.recipes_create_url_stream,
@@ -325,7 +337,7 @@ def test_create_by_html_or_json_stream_done(
     monkeypatch.setattr(RecipeDataService, "scrape_image", lambda *_: "TEST_IMAGE")
 
     recipe_data = recipe_test_data[0]
-    api_client.delete(api_routes.recipes_slug(recipe_data.expected_slug), headers=unique_user.token)
+    _purge_recipe(unique_user, recipe_data.expected_slug)
 
     response = api_client.post(
         api_routes.recipes_create_html_or_json_stream,
