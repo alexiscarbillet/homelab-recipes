@@ -188,8 +188,10 @@ class _SafeTransportMixin:
         # caller's original mapping, so when none is passed the option is dropped. Without it
         # curl falls back to ambient HTTP_PROXY/HTTPS_PROXY, and a proxied request is resolved
         # by the proxy -- which would make the pin below inert without anything saying so.
-        # Passing a non-empty mapping keeps the option; the library fills in the right value.
-        kwargs.setdefault("curl_options", {CurlOpt.NOPROXY: "*"})
+        # Passing a non-empty mapping keeps the option. The library only sets NOPROXY when it is
+        # missing, so the value here is final: "*" bypasses ambient proxies, and "" sends every host
+        # through an explicitly configured proxy.
+        kwargs.setdefault("curl_options", {CurlOpt.NOPROXY: "" if kwargs.get("proxy") else "*"})
 
         super().__init__(**kwargs)
 

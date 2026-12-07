@@ -17,6 +17,7 @@ from pytest import MonkeyPatch
 from recipe_scrapers._schemaorg import SchemaOrg
 from recipe_scrapers.plugins import SchemaOrgFillPlugin
 from slugify import slugify
+from sqlalchemy.exc import NoResultFound
 
 import mealie.services.recipe.recipe_service as recipe_service_module
 import mealie.services.scraper.recipe_scraper as recipe_scraper_module
@@ -55,6 +56,17 @@ from tests.utils.helpers import parse_sse_events
 from tests.utils.recipe_data import get_recipe_test_cases
 
 recipe_test_data = get_recipe_test_cases()
+
+
+def _purge_recipe(user: TestUser, slug: str) -> None:
+    """Remove a recipe for good, trashed or not, so its slug is free for the next test.
+
+    Deleting through the API only moves a recipe to the trash, and a trashed recipe keeps its slug.
+    """
+    try:
+        user.repos.recipes.delete(slug, match_key="slug")
+    except NoResultFound:
+        pass
 
 
 @pytest.fixture(scope="module")
@@ -155,7 +167,7 @@ def test_create_by_url(
             lambda *_: "TEST_IMAGE",
         )
 
-        api_client.delete(api_routes.recipes_slug(recipe_data.expected_slug), headers=unique_user.token)
+        _purge_recipe(unique_user, recipe_data.expected_slug)
 
         response = api_client.post(
             api_routes.recipes_create_url,
@@ -201,7 +213,7 @@ def test_create_by_html_or_json(
     )
 
     recipe_data = recipe_test_data[0]
-    api_client.delete(api_routes.recipes_slug(recipe_data.expected_slug), headers=unique_user.token)
+    _purge_recipe(unique_user, recipe_data.expected_slug)
 
     data = recipe_data.html_file.read_text()
     if use_json:
@@ -272,7 +284,7 @@ def test_create_by_url_stream_done(
 
     monkeypatch.setattr(RecipeDataService, "scrape_image", scrape_image)
 
-    api_client.delete(api_routes.recipes_slug(recipe_data.expected_slug), headers=unique_user.token)
+    _purge_recipe(unique_user, recipe_data.expected_slug)
 
     response = api_client.post(
         api_routes.recipes_create_url_stream,
@@ -325,7 +337,7 @@ def test_create_by_html_or_json_stream_done(
     monkeypatch.setattr(RecipeDataService, "scrape_image", lambda *_: "TEST_IMAGE")
 
     recipe_data = recipe_test_data[0]
-    api_client.delete(api_routes.recipes_slug(recipe_data.expected_slug), headers=unique_user.token)
+    _purge_recipe(unique_user, recipe_data.expected_slug)
 
     response = api_client.post(
         api_routes.recipes_create_html_or_json_stream,
@@ -1572,7 +1584,7 @@ def test_recipe_recursion_same_recipe_twice(api_client: TestClient, unique_user:
 
 
 def test_recipe_reference_deleted(api_client: TestClient, unique_user: TestUser):
-    """Test that when a referenced recipe is deleted, the parent recipe remains intact."""
+    """When a referenced recipe is deleted, the parent recipe stays intact."""
     database = unique_user.repos
 
     food = database.ingredient_foods.create(
@@ -1630,11 +1642,21 @@ def test_recipe_reference_deleted(api_client: TestClient, unique_user: TestUser)
     assert response.status_code == 200
     recipe_a_data = json.loads(response.text)
 
-    # The ingredient with the deleted reference should still exist but with no valid reference
+    # A trashed recipe can be restored, so the parent keeps its reference meanwhile
     assert len(recipe_a_data["recipeIngredient"]) == 2
     assert recipe_a_data["recipeIngredient"][0]["note"] == "ingredient 1"
     assert recipe_a_data["recipeIngredient"][1]["note"] == "ingredient 2"
-    # The referenced recipe should be None or not present since it was deleted
+    assert recipe_a_data["recipeIngredient"][0]["referencedRecipe"]["id"] == str(recipe_b.id)
+
+    # Once recipe_b is removed for good, the ingredient stays but loses its reference
+    _purge_recipe(unique_user, recipe_b.slug)
+    response = api_client.get(recipe_a_url, headers=unique_user.token)
+    assert response.status_code == 200
+    recipe_a_data = json.loads(response.text)
+
+    assert len(recipe_a_data["recipeIngredient"]) == 2
+    assert recipe_a_data["recipeIngredient"][0]["note"] == "ingredient 1"
+    assert recipe_a_data["recipeIngredient"][1]["note"] == "ingredient 2"
     assert recipe_a_data["recipeIngredient"][0]["referencedRecipe"] is None
 
 
