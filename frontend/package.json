@@ -47,7 +47,7 @@
   "devDependencies": {
     "@nuxt/eslint": "^1.2.0",
     "@stylistic/eslint-plugin": "^5.4.0",
-    "@types/node": "^25.5.2",
+    "@types/node": "^26.6.11",
     "@types/sortablejs": "^1.15.8",
     "@vitejs/plugin-vue": "^6.0.7",
     "@vitest/coverage-v8": "5.1.2",
