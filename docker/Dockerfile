@@ -154,6 +154,12 @@ ENV NLTK_DATA="/nltk_data/"
 COPY ./docker/setup_nltk_data.sh $MEALIE_HOME/setup_nltk_data.sh
 RUN chmod +x $MEALIE_HOME/setup_nltk_data.sh && $MEALIE_HOME/setup_nltk_data.sh
 
+# pip is only needed to build the venv. Both copies (venv and system) vendor
+# their own certifi/urllib3, which Trivy reports separately from Mealie's
+# up-to-date ones; nothing at runtime calls pip, so drop it.
+RUN $VENV_PATH/bin/python -m pip uninstall -y pip \
+    && python3 -m pip uninstall -y pip
+
 VOLUME [ "$MEALIE_HOME/data/" ]
 ENV APP_PORT=9000
 
