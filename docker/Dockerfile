@@ -132,7 +132,10 @@ ENV TESTING=false
 ARG COMMIT
 ENV GIT_COMMIT_HASH=$COMMIT
 
+# The python base is pinned by digest (Dependabot bumps it weekly, with a cooldown),
+# so take Debian's security updates at build time instead of waiting for the bump.
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install --no-install-recommends -y \
     curl \
     ffmpeg \
