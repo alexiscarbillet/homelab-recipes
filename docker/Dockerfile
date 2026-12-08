@@ -123,6 +123,17 @@ RUN . $VENV_PATH/bin/activate \
     && pip install --require-hashes -r /dist/requirements.txt --find-links /dist
 
 ###############################################
+# NLTK data for the ingredient parser. setup_nltk_data.sh needs curl and unzip,
+# which nothing in the production image uses at runtime: download here, copy the data.
+###############################################
+FROM python-base AS nltk-data
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y curl unzip \
+    && rm -rf /var/lib/apt/lists/*
+COPY ./docker/setup_nltk_data.sh /setup_nltk_data.sh
+RUN chmod +x /setup_nltk_data.sh && NLTK_DATA=/nltk_data/ /setup_nltk_data.sh
+
+###############################################
 # Production Image
 ###############################################
 FROM python-base AS production
@@ -137,13 +148,10 @@ ENV GIT_COMMIT_HASH=$COMMIT
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && apt-get install --no-install-recommends -y \
-    curl \
     ffmpeg \
     gosu \
-    iproute2 \
     libldap-common \
     libldap2 \
-    unzip \
     && rm -rf /var/lib/apt/lists/*
 
 # create directory used for Docker Secrets
@@ -152,10 +160,9 @@ RUN mkdir -p /run/secrets
 # Copy venv into image. It contains a fully-installed mealie backend and frontend.
 COPY --from=venv-builder $VENV_PATH $VENV_PATH
 
-# install nltk data for the ingredient parser
+# nltk data for the ingredient parser (downloaded in the nltk-data stage)
 ENV NLTK_DATA="/nltk_data/"
-COPY ./docker/setup_nltk_data.sh $MEALIE_HOME/setup_nltk_data.sh
-RUN chmod +x $MEALIE_HOME/setup_nltk_data.sh && $MEALIE_HOME/setup_nltk_data.sh
+COPY --from=nltk-data /nltk_data /nltk_data
 
 # pip is only needed to build the venv. Both copies (venv and system) vendor
 # their own certifi/urllib3, which Trivy reports separately from Mealie's
