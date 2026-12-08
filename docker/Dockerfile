@@ -158,7 +158,7 @@ RUN chmod +x $MEALIE_HOME/setup_nltk_data.sh && $MEALIE_HOME/setup_nltk_data.sh
 # their own certifi/urllib3, which Trivy reports separately from Mealie's
 # up-to-date ones; nothing at runtime calls pip, so drop it.
 RUN $VENV_PATH/bin/python -m pip uninstall -y pip \
-    && python3 -m pip uninstall -y pip
+    && /usr/local/bin/python3 -m pip uninstall -y pip  # system python (PATH puts the venv first)
 
 VOLUME [ "$MEALIE_HOME/data/" ]
 ENV APP_PORT=9000
