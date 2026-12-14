@@ -152,6 +152,9 @@ async def observe_requests(request: Request, call_next):
     duration = perf_counter() - start
     HTTP_REQUESTS.labels(request.method, str(response.status_code), route_path).inc()
     HTTP_REQUEST_DURATION.labels(request.method, route_path).observe(duration)
+    # The probes call /api/app/about every few seconds: counted above, logged only when they fail.
+    if request.url.path == "/api/app/about" and response.status_code < 400:
+        return response
     logger.info(
         "http_request",
         extra={
