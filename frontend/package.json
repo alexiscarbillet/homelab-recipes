@@ -40,7 +40,7 @@
     "vue": "3.5.47",
     "vue-advanced-cropper": "2.8.9",
     "vue-draggable-plus": "0.6.1",
-    "vue-i18n": "11.4.25",
+    "vue-i18n": "11.4.26",
     "vuetify": "4.3.6",
     "vuetify-nuxt-module": "1.0.0-rc.6"
   },
