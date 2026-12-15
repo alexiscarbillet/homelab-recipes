@@ -32,7 +32,7 @@
     "dompurify": "3.5.1",
     "fuse.js": "7.5.0",
     "json-editor-vue": "0.19.2",
-    "marked": "15.0.12",
+    "marked": "18.4.0",
     "nuxt": "4.7.1",
     "sse.js": "2.8.0",
     "ufo": "1.6.4",

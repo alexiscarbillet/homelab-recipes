@@ -217,8 +217,8 @@ importers:
         specifier: 0.19.2
         version: 0.19.2(@typescript-eslint/types@8.72.2)(vue@3.5.47(typescript@5.9.3))
       marked:
-        specifier: 15.0.12
-        version: 15.0.12
+        specifier: 18.4.0
+        version: 18.4.0
       nuxt:
         specifier: 4.7.1
         version: 4.7.1(f4823cebb18ad28b17f5b30858a3d30c)
@@ -4378,9 +4378,9 @@ packages:
     resolution: {integrity: sha512-ayF7iT+44LXdxJLTrTd3TLQpFDDvPCBxXxbv+pMUSuHA5Q8zyAfwkRP6aHHwNVFBUFWtxAHqwNJxF8vMZLAbVg==}
     engines: {node: '>=18'}
 
-  marked@15.0.12:
-    resolution: {integrity: sha512-8dD6FusOQSrpv9Z1rdNMdlSgQOIP880DHqnohobOmYLElGEqAL/JvxvuxZO16r4HtjTlfPRDC1hbvxC9dPN2nA==}
-    engines: {node: '>= 18'}
+  marked@18.4.0:
+    resolution: {integrity: sha512-evbvoaiBPFO2lk2kSkIbrwjPMuX/HjKyefPdZbtwccsJWY91xlLF/SzB5hRsAOwStztmKC09i+IGsUcTYMt//A==}
+    engines: {node: '>= 20'}
     hasBin: true
 
   math-intrinsics@1.1.0:
@@ -10400,7 +10400,7 @@ snapshots:
       type-fest: 4.41.0
       web-worker: 1.5.0
 
-  marked@15.0.12: {}
+  marked@18.4.0: {}
 
   math-intrinsics@1.1.0: {}
 
