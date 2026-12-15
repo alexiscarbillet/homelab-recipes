@@ -1,6 +1,8 @@
 # Homelab addition (upstream uses Renovate, which is not installed on this fork). No
 # github-actions entry: it would edit upstream's workflows and conflict with every upstream merge;
 # bump the pins in homelab-security.yml by hand. `cooldown`: wait 7 days after a release.
+# commit-message: titles "chore(deps): ...", the only dependency scope upstream's PR title check
+# (pull-request-lint.yml) allows; development packages would otherwise get "chore(deps-dev)".
 version: 2
 updates:
   - package-ecosystem: uv
@@ -10,6 +12,9 @@ updates:
       day: monday
     cooldown:
       default-days: 7
+    commit-message:
+      prefix: "chore(deps)"
+      prefix-development: "chore(deps)"
     open-pull-requests-limit: 5
     groups:
       python-minor-and-patch:
@@ -21,6 +26,9 @@ updates:
       day: monday
     cooldown:
       default-days: 7
+    commit-message:
+      prefix: "chore(deps)"
+      prefix-development: "chore(deps)"
     open-pull-requests-limit: 5
     groups:
       frontend-minor-and-patch:
