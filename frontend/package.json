@@ -62,7 +62,7 @@
     "lint-staged": "17.7.0",
     "prettier": "3.10.2",
     "sass-embedded": "1.108.2",
-    "typescript": "5.9.3",
+    "typescript": "6.0.3",
     "unplugin-auto-import": "21.1.0",
     "vite-plugin-commonjs": "0.10.4",
     "vitest": "5.1.2"
