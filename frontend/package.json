@@ -25,7 +25,7 @@
     "@nuxt/fonts": "1.2.2",
     "@nuxtjs/i18n": "10.8.0",
     "@vite-pwa/nuxt": "2.0.5",
-    "@vueuse/core": "12.8.2",
+    "@vueuse/core": "15.1.0",
     "@vueuse/shared": "15.1.0",
     "axios": "1.22.0",
     "date-fns": "4.4.0",
