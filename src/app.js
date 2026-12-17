@@ -56,13 +56,23 @@ function logError(event, error, request) {
   }));
 }
 
+// Large replies (the recipe list is about 700 KB with a thousand recipes) are gzipped when the
+// browser accepts it.
 function sendJson(response, status, value) {
-  response.writeHead(status, {
+  let body = Buffer.from(JSON.stringify(value));
+  const headers = {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
     ...SECURITY_HEADERS
-  });
-  response.end(JSON.stringify(value));
+  };
+  if (body.length > 4096 && /\bgzip\b/.test(response.req?.headers["accept-encoding"] ?? "")) {
+    body = gzipSync(body);
+    headers["Content-Encoding"] = "gzip";
+    headers.Vary = "Accept-Encoding";
+  }
+  headers["Content-Length"] = body.length;
+  response.writeHead(status, headers);
+  response.end(body);
 }
 
 // Static files are small and fixed per image: kept in memory with a gzip copy and a content ETag,

@@ -164,6 +164,7 @@ h2 { margin: 0 0 10px; font-size: 18px; }
 .button-on { border-color: #e0245e; color: #e0245e; }
 .button-small { min-height: 30px; min-width: 30px; padding: 0 9px; font-size: 14px; }
 .text-button { padding: 4px 7px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; }
+.show-more { display: block; margin: 22px auto 0; }
 .text-button:hover { background: var(--accent-soft); color: var(--accent-dark); }
 .text-button-danger:hover { color: light-dark(#a3242f, #f3a0a7); background: light-dark(#fbe9ea, #3e2426); }
 

@@ -24,6 +24,8 @@ let scale = 1;             // servings multiplier on the recipe page
 let mode = "recipes";      // the list shown: "recipes" (food) or "drinks"
 let todayData = null;      // the recipe, drink and ingredient of the day
 let suggestFor = null;     // whose suggestions: user1, user2 or both
+const PAGE = 60;           // cards drawn at a time in the list
+let limit = PAGE;          // cards drawn now; back to PAGE when the filters change
 const done = new Set();    // ingredients ticked on the recipe page
 const filters = { search: "", show: "all", course: "", type: "", alcohol: "", cuisine: "", difficulty: "", time: "", sort: "title" };
 
@@ -151,6 +153,7 @@ function show(view, tab = null) {
 function browse(nextMode) {
   if (mode !== nextMode) {
     mode = nextMode;
+    limit = PAGE;
     Object.assign(filters, { course: "", type: "", alcohol: "", cuisine: "", difficulty: "" });
   }
   show("browse", nextMode);
@@ -346,9 +349,17 @@ function renderBrowse() {
   const empty = filters.show !== "all" && !shown.length
     ? "Nothing here yet: open a recipe and use ♡ or Lists."
     : "No recipe matches. Try fewer filters.";
-  $("cards").replaceChildren(...(shown.length ? shown.map(card) : all.length ? [make("p", "empty", empty)]
+  $("cards").replaceChildren(...(shown.length ? shown.slice(0, limit).map(card) : all.length ? [make("p", "empty", empty)]
     : mode === "drinks" && recipes.length ? [make("p", "empty", "No drinks yet.")] : []));
+  const more = $("show-more");
+  more.hidden = shown.length <= limit;
+  more.textContent = `Show more (${shown.length - limit} left)`;
 }
+
+$("show-more").addEventListener("click", () => {
+  limit += PAGE * 2;
+  renderBrowse();
+});
 
 async function loadRecipes() {
   const data = await request("/api/recipes");
@@ -360,15 +371,18 @@ async function loadRecipes() {
 for (const [id, key] of [["filter-show", "show"], ["filter-course", "course"], ["filter-type", "type"], ["filter-alcohol", "alcohol"], ["filter-cuisine", "cuisine"], ["filter-difficulty", "difficulty"], ["filter-time", "time"], ["sort", "sort"]]) {
   $(id).addEventListener("change", () => {
     filters[key] = $(id).value;
+    limit = PAGE;
     renderBrowse();
   });
 }
 $("search").addEventListener("input", () => {
   filters.search = $("search").value.trim();
+  limit = PAGE;
   renderBrowse();
 });
 $("clear-filters").addEventListener("click", () => {
   Object.assign(filters, { search: "", show: "all", course: "", type: "", alcohol: "", cuisine: "", difficulty: "", time: "" });
+  limit = PAGE;
   renderBrowse();
 });
 $("add-recipe").addEventListener("click", () => go("/new"));
