@@ -10,7 +10,7 @@ import { createDatabase, defaultDatabasePath, listPeople, PEOPLE, renamePerson }
 import { authzMetrics, identityFromRequest, recordDenied, userList } from "./identity.js";
 import { INGREDIENTS, pickOfDay } from "./ingredients.js";
 import { pairingHint } from "./pairing.js";
-import { cleanText, COURSES, DIFFICULTIES, DRINK_TYPES, normalizeRecipe, RecipeError, slugify } from "./recipe.js";
+import { cleanText, COURSES, DIFFICULTIES, DRINK_TYPES, mainSpirit, normalizeRecipe, RecipeError, slugify } from "./recipe.js";
 import { avoided, CUISINE_CHOICES, DIET_CHOICES, emptySurvey, normalizeSurvey, suggestions, TECHNIQUE_CHOICES } from "./suggest.js";
 
 const MAX_BODY_BYTES = 128 * 1024;
@@ -455,6 +455,8 @@ export function createApp({
       retired: row.retired === 1,
       drinkType: row.drink_type,
       alcoholic: row.alcoholic === null ? null : row.alcoholic === 1,
+      // The main alcohol of a drink (gin, rum, wine...), from its ingredients: a tag and a filter.
+      spirit: row.course === "drink" && row.alcoholic !== 0 ? mainSpirit(parse(row.ingredients)) : null,
       ...extra
     };
   }

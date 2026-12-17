@@ -22,7 +22,11 @@ private content repository and can also be written in the app.
 - Cook mode: one step at a time in large type, the ingredients a tap away, arrow keys, and the
   screen kept awake (Wake Lock) while it is open.
 - Drinks: a kind, with or without alcohol (by default from the kind), the glass and the garnish;
-  filters by kind and alcohol.
+  filters by kind, main spirit and alcohol. The main spirit (gin, rum, whisky, wine, liqueur...) is
+  worked out from the ingredients: the base spirit with the largest amount (`mainSpirit` in
+  `src/recipe.js`).
+- Tags on a recipe: its course (or kind of drink), cuisines and main spirit open the list filtered
+  by them; techniques and diets follow.
 - Pairings: a recipe without a drink of its own shows a wine and an alcohol-free choice with the
   reason (`src/pairing.js`), and the Pairings tab explains the principles, dish by dish, with tea
   and coffee brewing times.

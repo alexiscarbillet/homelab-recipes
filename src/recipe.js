@@ -236,3 +236,36 @@ export function slugify(title) {
     .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "");
   return slug || "recipe";
 }
+
+// The main alcohol of a drink, for its tag and the Spirit filter: the base spirit with the largest
+// measured amount (the first one named when none is measured), else the wine, beer or cider, else
+// a liqueur. Null for food, alcohol-free drinks and drinks without a known alcohol.
+export const SPIRITS = [
+  ["gin", /\bgin\b|genever/], ["vodka", /vodka/], ["rum", /\brum\b|rhum/], ["cachaca", /cacha[cç]a/],
+  ["tequila", /tequila/], ["mezcal", /mezcal/], ["whisky", /whisk(e)?y|bourbon|scotch|\brye\b/],
+  ["brandy", /brandy|cognac|armagnac|calvados|applejack/], ["pisco", /pisco/], ["sake", /\bsake\b/],
+  ["absinthe", /absinthe|pastis|ouzo|anisette/]
+];
+const SECOND = [
+  ["sparkling-wine", /champagne|prosecco|\bcava\b|sparkling wine|cr[eé]mant/], ["wine", /\bwine\b|\bport\b|sherry|madeira|marsala/],
+  ["beer", /\bbeer\b|lager|\bale\b|stout|porter\b|guinness/], ["cider", /\bcider\b/],
+  ["vermouth", /vermouth|lillet|dubonnet/],
+  ["liqueur", /liqueur|amaretto|kahl[uú]a|baileys|irish cream|triple sec|cointreau|grand marnier|curacao|cura[cç]ao|schnapps|campari|aperol|chartreuse|b[eé]n[eé]dictine|galliano|frangelico|midori|sambuca|limoncello|cr[eè]me de|chambord|drambuie|maraschino|southern comfort|jägermeister|jagermeister|bitters? liqueur/]
+];
+const ML = { ml: 1, cl: 10, dl: 100, l: 1000, oz: 30, tbsp: 15, tsp: 5, cup: 240 };
+
+export function mainSpirit(ingredients) {
+  const items = (ingredients ?? []).flatMap((entry) => entry && Array.isArray(entry.items) ? entry.items : [entry]);
+  const found = (table) => {
+    let best = null;
+    items.forEach((item, index) => {
+      const name = String(item?.item ?? item ?? "").toLowerCase();
+      const hit = table.find(([, pattern]) => pattern.test(name));
+      if (!hit) return;
+      const volume = (item?.qty ?? 0) * (ML[item?.unit] ?? 0);
+      if (!best || volume > best.volume) best = { spirit: hit[0], volume, index };
+    });
+    return best?.spirit ?? null;
+  };
+  return found(SPIRITS) ?? found(SECOND);
+}

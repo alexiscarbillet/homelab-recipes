@@ -27,7 +27,7 @@ let suggestFor = null;     // whose suggestions: user1, user2 or both
 const PAGE = 60;           // cards drawn at a time in the list
 let limit = PAGE;          // cards drawn now; back to PAGE when the filters change
 const done = new Set();    // ingredients ticked on the recipe page
-const filters = { search: "", show: "all", course: "", type: "", alcohol: "", cuisine: "", difficulty: "", time: "", sort: "title" };
+const filters = { search: "", show: "all", course: "", type: "", spirit: "", alcohol: "", cuisine: "", difficulty: "", time: "", sort: "title" };
 
 // ---------------------------------------------------------------- helpers
 
@@ -73,6 +73,12 @@ function showMessage(node, message) {
 const pageError = (error) => showMessage($("page-error"), error ? error.message ?? String(error) : "");
 const nameOf = (person) => people.find(({ id }) => id === person)?.name ?? person;
 const tagLabel = (tag) => tag.charAt(0).toUpperCase() + tag.slice(1).replace(/-/g, " ");
+const SPIRIT_LABELS = {
+  gin: "Gin", vodka: "Vodka", rum: "Rum", cachaca: "Cachaça", tequila: "Tequila", mezcal: "Mezcal", whisky: "Whisky",
+  brandy: "Brandy", pisco: "Pisco", sake: "Sake", absinthe: "Anise spirits", "sparkling-wine": "Sparkling wine", wine: "Wine",
+  beer: "Beer", cider: "Cider", vermouth: "Vermouth", liqueur: "Liqueur"
+};
+const spiritLabel = (spirit) => SPIRIT_LABELS[spirit] ?? tagLabel(spirit);
 const canWrite = () => Boolean(me?.person);
 
 function today() {
@@ -150,11 +156,19 @@ function show(view, tab = null) {
   window.scrollTo(0, 0);
 }
 
+// The list of recipes or drinks with only the given filters, from a tag on a recipe page.
+function browseWith(target, patch) {
+  mode = target;
+  limit = PAGE;
+  Object.assign(filters, { search: "", show: "all", course: "", type: "", spirit: "", alcohol: "", cuisine: "", difficulty: "", time: "" }, patch);
+  go(target === "drinks" ? "/drinks" : "/");
+}
+
 function browse(nextMode) {
   if (mode !== nextMode) {
     mode = nextMode;
     limit = PAGE;
-    Object.assign(filters, { course: "", type: "", alcohol: "", cuisine: "", difficulty: "" });
+    Object.assign(filters, { course: "", type: "", spirit: "", alcohol: "", cuisine: "", difficulty: "" });
   }
   show("browse", nextMode);
   renderBrowse();
@@ -230,6 +244,9 @@ function renderFilters() {
   const courses = Object.keys(COURSE_LABELS).filter((course) => course !== "drink" && shown.some((recipe) => recipe.course === course));
   const types = Object.keys(DRINK_LABELS).filter((type) => shown.some((recipe) => recipe.drinkType === type));
   fillSelect($("filter-type"), [["", "All"], ...types.map((type) => [type, DRINK_LABELS[type]])], filters.type);
+  const spirits = Object.keys(SPIRIT_LABELS).filter((spirit) => shown.some((recipe) => recipe.spirit === spirit));
+  fillSelect($("filter-spirit"), [["", "All"], ...spirits.map((spirit) => [spirit, SPIRIT_LABELS[spirit]])], filters.spirit);
+  $("spirit-field").hidden = mode !== "drinks";
   $("filter-alcohol").value = filters.alcohol;
   $("course-field").hidden = mode === "drinks";
   $("type-field").hidden = mode !== "drinks";
@@ -251,6 +268,7 @@ function renderFilters() {
 function matches(recipe) {
   if (!inMode(recipe)) return false;
   if (mode === "drinks" && filters.type && recipe.drinkType !== filters.type) return false;
+  if (mode === "drinks" && filters.spirit && recipe.spirit !== filters.spirit) return false;
   if (mode === "drinks" && filters.alcohol && recipe.alcoholic !== (filters.alcohol === "yes")) return false;
   if (filters.show === "favorites" && !recipe.favorite) return false;
   if (filters.show.startsWith("list:") && !recipe.lists.includes(filters.show.slice(5))) return false;
@@ -291,7 +309,7 @@ function card(recipe) {
   link.append(picture);
   const body = make("div", "card-body");
   body.append(make("p", "card-meta", [recipe.course === "drink" ? DRINK_LABELS[recipe.drinkType] ?? "Drink" : COURSE_LABELS[recipe.course],
-    ...recipe.cuisines.slice(0, 2).map(tagLabel)].join(" · ")));
+    ...(recipe.spirit ? [spiritLabel(recipe.spirit)] : []), ...recipe.cuisines.slice(0, 2).map(tagLabel)].join(" · ")));
   body.append(make("h3", "", recipe.title));
   const facts = make("p", "card-facts");
   const time = timeOf(recipe);
@@ -369,7 +387,7 @@ async function loadRecipes() {
   sync = data.sync;
 }
 
-for (const [id, key] of [["filter-show", "show"], ["filter-course", "course"], ["filter-type", "type"], ["filter-alcohol", "alcohol"], ["filter-cuisine", "cuisine"], ["filter-difficulty", "difficulty"], ["filter-time", "time"], ["sort", "sort"]]) {
+for (const [id, key] of [["filter-show", "show"], ["filter-course", "course"], ["filter-type", "type"], ["filter-spirit", "spirit"], ["filter-alcohol", "alcohol"], ["filter-cuisine", "cuisine"], ["filter-difficulty", "difficulty"], ["filter-time", "time"], ["sort", "sort"]]) {
   $(id).addEventListener("change", () => {
     filters[key] = $(id).value;
     limit = PAGE;
@@ -382,7 +400,7 @@ $("search").addEventListener("input", () => {
   renderBrowse();
 });
 $("clear-filters").addEventListener("click", () => {
-  Object.assign(filters, { search: "", show: "all", course: "", type: "", alcohol: "", cuisine: "", difficulty: "", time: "" });
+  Object.assign(filters, { search: "", show: "all", course: "", type: "", spirit: "", alcohol: "", cuisine: "", difficulty: "", time: "" });
   limit = PAGE;
   renderBrowse();
 });
@@ -747,7 +765,7 @@ function renderRecipe() {
     hero.append(image);
   }
   const heading = make("div", "recipe-heading");
-  heading.append(make("p", "eyebrow", [drink ? DRINK_LABELS[current.drinkType] ?? "Drink" : COURSE_LABELS[current.course], ...current.cuisines.map(tagLabel)].join(" · ")));
+  heading.append(make("p", "eyebrow", drink ? DRINK_LABELS[current.drinkType] ?? "Drink" : COURSE_LABELS[current.course]));
   heading.append(make("h1", "", current.title));
   if (current.summary) heading.append(make("p", "recipe-summary", current.summary));
   const facts = make("dl", "facts");
@@ -768,12 +786,20 @@ function renderRecipe() {
   fact("Cooking", duration(current.cookMinutes));
   fact("Total", duration(current.totalMinutes));
   heading.append(facts);
-  const tags = [...current.techniques, ...current.diets];
-  if (tags.length) {
-    const chips = make("p", "chips");
-    for (const tag of tags) chips.append(make("span", "chip", tagLabel(tag)));
-    heading.append(chips);
-  }
+  const chips = make("p", "chips");
+  const linkChip = (label, kind, target, patch) => {
+    const chip = make("button", `chip chip-link chip-${kind}`, label);
+    chip.type = "button";
+    chip.title = `Show every ${target === "drinks" ? "drink" : "recipe"} like this`;
+    chip.addEventListener("click", () => browseWith(target, patch));
+    chips.append(chip);
+  };
+  if (drink) linkChip(DRINK_LABELS[current.drinkType] ?? "Drink", "course", "drinks", { type: current.drinkType });
+  else linkChip(COURSE_LABELS[current.course], "course", "recipes", { course: current.course });
+  for (const cuisine of current.cuisines) linkChip(tagLabel(cuisine), "cuisine", drink ? "drinks" : "recipes", { cuisine });
+  if (current.spirit) linkChip(spiritLabel(current.spirit), "spirit", "drinks", { spirit: current.spirit });
+  for (const tag of [...current.techniques, ...current.diets]) chips.append(make("span", "chip", tagLabel(tag)));
+  heading.append(chips);
   heading.append(ratingRow(), actionsRow());
   hero.append(heading);
   page.append(hero);

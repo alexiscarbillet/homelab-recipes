@@ -9,7 +9,7 @@ import test from "node:test";
 import { createApp } from "../src/app.js";
 import { resetAuthzMetrics } from "../src/identity.js";
 import { pairingHint } from "../src/pairing.js";
-import { normalizeRecipe, parseIngredientLine, RecipeError, slugify } from "../src/recipe.js";
+import { mainSpirit, normalizeRecipe, parseIngredientLine, RecipeError, slugify } from "../src/recipe.js";
 import { normalizeSurvey } from "../src/suggest.js";
 
 // What Traefik's passTLSClientCert middleware sends for a personal certificate.
@@ -505,4 +505,16 @@ test("photos: upload, cover, captions and deletes by their owner, files removed"
   await call(baseUrl, `/api/recipes/${mine.id}`, bob, { method: "DELETE" });
   assert.ok(!existsSync(path));
   assert.match(await (await fetch(`${baseUrl}/metrics`)).text(), /homelab_recipes_photos 1/);
+});
+
+test("the main spirit of a drink comes from its ingredients", () => {
+  const spirit = (lines) => mainSpirit(normalizeRecipe({
+    title: "A drink", course: "drink", ingredients: lines, steps: ["Mix."], drink: { type: "cocktail" }
+  }, { id: "a-drink" }).ingredients);
+  assert.equal(spirit(["30 ml gin", "30 ml Campari", "30 ml sweet vermouth"]), "gin");
+  assert.equal(spirit(["15 ml triple sec", "45 ml tequila", "30 ml lime juice"]), "tequila");
+  assert.equal(spirit(["2 oz bourbon", "1 tsp sugar"]), "whisky");
+  assert.equal(spirit(["120 ml prosecco", "60 ml Aperol", "soda water"]), "sparkling-wine");
+  assert.equal(spirit(["50 ml Kahlúa", "50 ml cream"]), "liqueur");
+  assert.equal(spirit(["200 ml orange juice", "ice"]), null);
 });
