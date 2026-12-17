@@ -592,3 +592,45 @@ test("ingredients to discover: kinds and the recipes that use them", async (t) =
   assert.equal(find("Saffron").cut, null);
   assert.equal(new Set(data.ingredients.map((entry) => entry.name)).size, data.ingredients.length);
 });
+
+test("wine: ratings and notes per person, wishes, added bottles, recommendations", async (t) => {
+  const { baseUrl } = await startApp(t);
+  let { body: data } = await call(baseUrl, "/api/wines?for=both", carol);
+  assert.ok(data.wines.length >= 50);
+  assert.ok(data.wines.every((item) => data.styles.some((style) => style.id === item.style) && item.saq.startsWith("https://www.saq.com/")));
+  assert.equal(new Set(data.wines.map((item) => item.id)).size, data.wines.length);
+  // No stars yet: a first tour, one wine per style.
+  assert.equal(new Set(data.recommendations.items.map((pick) => data.wines.find((item) => item.id === pick.id).style)).size, data.styles.length);
+
+  const rate = (who, id, body) => call(baseUrl, `/api/wines/${id}/rating`, who, { method: "PUT", body });
+  assert.equal((await rate(carol, "catena-malbec", { stars: 5 })).status, 403);
+  assert.equal((await rate(bob, "catena-malbec", { stars: 6 })).status, 400);
+  assert.equal((await rate(bob, "no-such-wine", { stars: 4 })).status, 404);
+  assert.equal((await call(baseUrl, "/api/wines/catena-malbec/wish", bob, { method: "PUT", body: { wish: true } })).status, 200);
+  assert.equal((await rate(bob, "catena-malbec", { stars: 5, note: "Velvety, with steak.", day: "2026-12-17" })).status, 200);
+  assert.equal((await rate(bob, "mateus-rose", { stars: 1 })).status, 200);
+  assert.equal((await rate(alice, "fevre-chablis", { stars: 4 })).status, 200);
+
+  ({ body: data } = await call(baseUrl, "/api/wines?for=user2", alice));
+  const malbec = data.wines.find((item) => item.id === "catena-malbec");
+  assert.deepEqual(malbec.ratings.user2, { stars: 5, note: "Velvety, with steak.", day: "2026-12-17" });
+  assert.equal(malbec.wish.user2, false); // tasted: off the want-to-try list
+  const picks = data.recommendations.items.map((pick) => pick.id);
+  assert.ok(!picks.includes("catena-malbec") && !picks.includes("mateus-rose"));
+  assert.ok(picks.slice(0, 3).every((id) => data.wines.find((item) => item.id === id).style === "full-red"), picks.join());
+  assert.ok(!picks.some((id) => data.wines.find((item) => item.id === id).style === "rose"));
+  assert.match(data.recommendations.items[0].reasons.join(" "), /Catena Malbec/);
+
+  // A bottle added by one person: both rate it, only that person removes it.
+  assert.equal((await call(baseUrl, "/api/wines", bob, { method: "POST", body: { producer: "Domaine X", name: "Blanc", style: "nope" } })).status, 400);
+  const added = await call(baseUrl, "/api/wines", bob, { method: "POST", body: { producer: "Domaine X", name: "Blanc", style: "crisp-white", country: "Canada", grapes: "Vidal, Seyval Blanc", price: 1 } });
+  assert.equal(added.status, 201);
+  assert.equal((await rate(alice, added.body.id, { stars: 3 })).status, 200);
+  assert.equal((await call(baseUrl, `/api/wines/${added.body.id}`, alice, { method: "DELETE" })).status, 403);
+  assert.equal((await call(baseUrl, "/api/wines/catena-malbec", bob, { method: "DELETE" })).status, 404);
+  ({ body: data } = await call(baseUrl, "/api/wines", bob));
+  assert.deepEqual(data.wines.find((item) => item.id === added.body.id).grapes, ["Vidal", "Seyval Blanc"]);
+  assert.equal((await call(baseUrl, `/api/wines/${added.body.id}`, bob, { method: "DELETE" })).status, 200);
+  ({ body: data } = await call(baseUrl, "/api/wines", bob));
+  assert.ok(!data.wines.some((item) => item.id === added.body.id));
+});

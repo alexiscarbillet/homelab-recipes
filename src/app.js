@@ -11,6 +11,7 @@ import { authzMetrics, identityFromRequest, recordDenied, userList } from "./ide
 import { commonIngredients, fridgeMatches, itemName } from "./fridge.js";
 import { INGREDIENT_KINDS, INGREDIENTS, ingredientPattern, pickOfDay } from "./ingredients.js";
 import { pairingHint } from "./pairing.js";
+import { PRICE_LABELS, recommendWines, saqSearch, STYLE_IDS, WINE_STYLES, WINES } from "./wines.js";
 import { cleanText, COURSES, DIFFICULTIES, DRINK_TYPES, mainSpirit, normalizeRecipe, RecipeError, slugify } from "./recipe.js";
 import { avoided, CUISINE_CHOICES, DIET_CHOICES, emptySurvey, normalizeSurvey, suggestions, TECHNIQUE_CHOICES } from "./suggest.js";
 
@@ -430,6 +431,23 @@ export function createApp({
     const row = database.prepare("SELECT * FROM recipes WHERE id = ?").get(id);
     if (!row) throw new HttpError(404, "Recipe not found.");
     return row;
+  }
+
+  // The built-in wines and the ones added in the app, in one shape (wines.js).
+  const STYLE_BODY = { sparkling: 2, "crisp-white": 2, "aromatic-white": 2, "rich-white": 3, rose: 2, "light-red": 2, "medium-red": 3, "full-red": 4, sweet: 3, fortified: 4 };
+  function allWines() {
+    const added = database.prepare("SELECT * FROM wines_added ORDER BY added_at").all().map((row) => ({
+      id: row.id, producer: row.producer, name: row.name, country: row.country, region: row.region,
+      grapes: parse(row.grapes), style: row.style, price: row.price ?? 2, body: STYLE_BODY[row.style] ?? 3,
+      about: "", pairs: "", dish: "", addedBy: row.added_by
+    }));
+    return [...WINES.map((item) => ({ ...item, addedBy: null })), ...added];
+  }
+
+  function wineOf(id) {
+    const item = allWines().find((entry) => entry.id === id);
+    if (!item) throw new HttpError(404, "Wine not found.");
+    return item;
   }
 
   function ratingsOf(id) {
@@ -902,6 +920,103 @@ export function createApp({
       }
       database.prepare("UPDATE recipes SET cover_photo = ? WHERE id = ?").run(photo, row.id);
       return sendJson(response, 200, { recipe: fullView(recipeRow(row.id), me) });
+    }
+
+    // Wine: the built-in list and the bottles either person added. Both read both people's stars
+    // and notes; each writes their own. Recommendations for one person or both (wines.js).
+    if (method === "GET" && pathname === "/api/wines") {
+      const target = url.searchParams.get("for") ?? me.person ?? "both";
+      if (!["user1", "user2", "both"].includes(target)) throw new HttpError(400, "for must be user1, user2 or both.");
+      const people = target === "both" ? ["user1", "user2"] : [target];
+      const wines = allWines();
+      const rated = {};
+      const notes = {};
+      for (const row of database.prepare("SELECT wine_id, person, stars, note, tasted_on FROM wine_ratings").all()) {
+        rated[row.wine_id] ??= { user1: null, user2: null };
+        rated[row.wine_id][row.person] = row.stars;
+        notes[row.wine_id] ??= { user1: null, user2: null };
+        notes[row.wine_id][row.person] = { stars: row.stars, note: row.note, day: row.tasted_on };
+      }
+      const wished = {};
+      for (const row of database.prepare("SELECT wine_id, person FROM wine_wishes").all()) (wished[row.wine_id] ??= []).push(row.person);
+      const { surveys } = surveysByPerson();
+      const noAlcohol = people.some((person) => surveys[person]?.drinks.alcohol === "no");
+      return sendJson(response, 200, {
+        styles: WINE_STYLES.map(([id, label, about]) => ({ id, label, about })),
+        prices: PRICE_LABELS,
+        wines: wines.map((item) => ({
+          ...item,
+          saq: saqSearch(item),
+          ratings: notes[item.id] ?? { user1: null, user2: null },
+          wish: { user1: Boolean(wished[item.id]?.includes("user1")), user2: Boolean(wished[item.id]?.includes("user2")) }
+        })),
+        recommendations: { for: target, noAlcohol, items: noAlcohol ? [] : recommendWines(wines, rated, wished, people) }
+      });
+    }
+
+    if (method === "POST" && pathname === "/api/wines") {
+      linked(me, "wine.add", pathname);
+      const body = await readJson(request);
+      const producer = text(body.producer, { field: "producer", max: 80, required: true });
+      const name = text(body.name, { field: "name", max: 100, required: true });
+      const country = text(body.country, { field: "country", max: 60 });
+      const region = text(body.region, { field: "region", max: 60 });
+      const grapes = (Array.isArray(body.grapes) ? body.grapes : String(body.grapes ?? "").split(","))
+        .map((grape) => text(grape, { field: "grapes", max: 40 })).filter(Boolean).slice(0, 8);
+      if (!STYLE_IDS.includes(body.style)) throw new HttpError(400, `style must be one of ${STYLE_IDS.join(", ")}.`);
+      const price = body.price ?? null;
+      if (price !== null && ![1, 2, 3].includes(price)) throw new HttpError(400, "price must be 1, 2, 3 or null.");
+      if (database.prepare("SELECT count(*) AS n FROM wines_added").get().n >= 500) throw new HttpError(400, "The wine list is full (500 added bottles).");
+      const known = new Set(allWines().map((item) => item.id));
+      const base = `my-${slugify(`${producer} ${name}`)}`;
+      let id = base;
+      for (let n = 2; known.has(id); n += 1) id = `${base}-${n}`;
+      database.prepare(`INSERT INTO wines_added (id, producer, name, country, region, grapes, style, price, added_by, added_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, producer, name, country, region, JSON.stringify(grapes), body.style, price, me.person, now());
+      return sendJson(response, 201, { id });
+    }
+
+    let wineMatch;
+    if ((wineMatch = routeMatch(pathname, /^\/api\/wines\/([^/]+)\/rating$/)) && method === "PUT") {
+      linked(me, "wine.rate", pathname);
+      const item = wineOf(wineMatch[0]);
+      const body = await readJson(request);
+      const stars = body.stars ?? null;
+      if (stars !== null && !(Number.isInteger(stars) && stars >= 1 && stars <= 5)) throw new HttpError(400, "A rating is 1 to 5 stars, or null.");
+      const note = text(body.note, { field: "note", max: 600, singleLine: false });
+      const day = body.day ?? null;
+      if (day !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(day)))) throw new HttpError(400, "day must be YYYY-MM-DD.");
+      if (stars === null && !note) {
+        database.prepare("DELETE FROM wine_ratings WHERE wine_id = ? AND person = ?").run(item.id, me.person);
+      } else {
+        database.prepare(`INSERT INTO wine_ratings (wine_id, person, stars, note, tasted_on, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT (wine_id, person) DO UPDATE SET stars = excluded.stars, note = excluded.note, tasted_on = excluded.tasted_on,
+          updated_at = excluded.updated_at`).run(item.id, me.person, stars, note, day, now());
+        // Tasted: no longer one to try.
+        if (stars !== null) database.prepare("DELETE FROM wine_wishes WHERE wine_id = ? AND person = ?").run(item.id, me.person);
+      }
+      return sendJson(response, 200, { ok: true });
+    }
+
+    if ((wineMatch = routeMatch(pathname, /^\/api\/wines\/([^/]+)\/wish$/)) && method === "PUT") {
+      linked(me, "wine.wish", pathname);
+      const item = wineOf(wineMatch[0]);
+      const { wish } = await readJson(request);
+      if (typeof wish !== "boolean") throw new HttpError(400, "wish must be true or false.");
+      if (wish) database.prepare("INSERT OR IGNORE INTO wine_wishes (wine_id, person, created_at) VALUES (?, ?, ?)").run(item.id, me.person, now());
+      else database.prepare("DELETE FROM wine_wishes WHERE wine_id = ? AND person = ?").run(item.id, me.person);
+      return sendJson(response, 200, { wish });
+    }
+
+    if ((wineMatch = routeMatch(pathname, /^\/api\/wines\/([^/]+)$/)) && method === "DELETE") {
+      linked(me, "wine.delete", pathname);
+      const row = database.prepare("SELECT id, added_by FROM wines_added WHERE id = ?").get(wineMatch[0]);
+      if (!row) throw new HttpError(404, "Only a bottle added in the app can be removed.");
+      if (row.added_by !== me.person) forbid(me.identity, "wine.delete", pathname, "Only the person who added a bottle can remove it.");
+      database.prepare("DELETE FROM wine_ratings WHERE wine_id = ?").run(row.id);
+      database.prepare("DELETE FROM wine_wishes WHERE wine_id = ?").run(row.id);
+      database.prepare("DELETE FROM wines_added WHERE id = ?").run(row.id);
+      return sendJson(response, 200, { ok: true });
     }
 
     // The fridge and the cupboard: one shared list; either person adds and removes, anybody reads.

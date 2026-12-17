@@ -9,8 +9,16 @@ private content repository and can also be written in the app.
 ## Features
 
 - Tabs: Recipes (food), Pastry (pastries, and cakes among the desserts), Bread, Drinks (cocktails,
-  mocktails, wine, beer, tea, coffee, hot chocolate, smoothies...), Fridge, Ingredients, For you
+  mocktails, wine, beer, tea, coffee, hot chocolate, smoothies...), Wine, Fridge, Ingredients, For you
   (suggestions) and Pairings (a guide).
+- Wine: about 60 bottles to try, among wines the SAQ (Québec) usually carries, in ten styles
+  (sparkling to fortified), each with grapes, region, a rough price band, a note, what to eat with
+  it, a link to the recipes that go with it and a search at the SAQ (stock changes, so no product
+  codes). Each person gives stars and a tasting note with the day (both read both), marks wines
+  they want to try, and adds bottles that are not in the list (only who added one removes it).
+  "To try next" picks for either person or both: without stars a first tour, one wine per style;
+  then wines close in style, grape, region and country to the ones liked, away from the ones
+  disliked, plus a style not tasted yet (`src/wines.js`). None if the survey says no alcohol.
 - Fridge: one shared list of what is in the fridge (with an optional use-by date) and what is
   always in the cupboard (seeded once with salt, pepper, oil, sugar, flour, vinegar, baking powder
   and "spices", which covers the usual dried spices). It shows the recipes ready to cook, then
@@ -166,6 +174,11 @@ Run the tests with `npm test`.
   the matching recipes (`{ id, missing, uses, soon }`). `POST /api/fridge` (`{ kind: "fridge" |
   "cupboard", name, useBy? }`), `DELETE /api/fridge/:id`, `DELETE /api/fridge` (empties the
   fridge): either person; a certificate not linked to a person only reads.
+- `GET /api/wines?for=user1|user2|both`: the styles, every wine with both people's stars, notes and
+  wishes, and the picks with their reasons. `PUT /api/wines/:id/rating` (`{ stars: 1-5 | null,
+  note?, day? }`, one's own), `PUT /api/wines/:id/wish` (`{ wish }`), `POST /api/wines` (`{ producer,
+  name, style, country?, region?, grapes?, price?: 1-3 }`), `DELETE /api/wines/:id` (an added bottle,
+  by who added it).
 - `GET /api/ingredients`: the kinds and every ingredient with its note, tip, cut of meat if any and
   the recipes that use it.
 - `GET`/`PUT /api/survey`: both surveys and the choices; `PUT` saves one's own.

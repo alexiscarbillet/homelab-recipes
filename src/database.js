@@ -171,6 +171,38 @@ export function createDatabase(dbPath = defaultDatabasePath()) {
       UNIQUE (kind, name)
     ) STRICT;
 
+    -- The Wine section (wines.js): bottles added by either person next to the built-in list,
+    -- each person's stars and tasting note (both read both), and who wants to try which.
+    CREATE TABLE IF NOT EXISTS wines_added (
+      id TEXT PRIMARY KEY,
+      producer TEXT NOT NULL CHECK (length(producer) BETWEEN 1 AND 80),
+      name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 100),
+      country TEXT NOT NULL DEFAULT '',
+      region TEXT NOT NULL DEFAULT '',
+      grapes TEXT NOT NULL DEFAULT '[]',
+      style TEXT NOT NULL,
+      price INTEGER CHECK (price BETWEEN 1 AND 3),
+      added_by TEXT NOT NULL CHECK (added_by IN ('user1', 'user2')),
+      added_at TEXT NOT NULL
+    ) STRICT;
+
+    CREATE TABLE IF NOT EXISTS wine_ratings (
+      wine_id TEXT NOT NULL,
+      person TEXT NOT NULL CHECK (person IN ('user1', 'user2')),
+      stars INTEGER CHECK (stars BETWEEN 1 AND 5),
+      note TEXT NOT NULL DEFAULT '',
+      tasted_on TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (wine_id, person)
+    ) STRICT, WITHOUT ROWID;
+
+    CREATE TABLE IF NOT EXISTS wine_wishes (
+      wine_id TEXT NOT NULL,
+      person TEXT NOT NULL CHECK (person IN ('user1', 'user2')),
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (wine_id, person)
+    ) STRICT, WITHOUT ROWID;
+
     CREATE INDEX IF NOT EXISTS comments_recipe_idx ON comments(recipe_id, created_at);
     CREATE INDEX IF NOT EXISTS cooked_recipe_idx ON cooked(recipe_id, day);
     CREATE INDEX IF NOT EXISTS list_recipes_recipe_idx ON list_recipes(recipe_id);

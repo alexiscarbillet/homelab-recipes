@@ -33,6 +33,7 @@
         <a href="#/pastry" id="tab-pastry">Pastry</a>
         <a href="#/bread" id="tab-bread">Bread</a>
         <a href="#/drinks" id="tab-drinks">Drinks</a>
+        <a href="#/wine" id="tab-wine">Wine</a>
         <a href="#/fridge" id="tab-fridge">Fridge</a>
         <a href="#/ingredients" id="tab-ingredients">Ingredients</a>
         <a href="#/for-you" id="tab-for-you">For you</a>
@@ -183,6 +184,49 @@
 
         <!-- The pairing guide -->
         <!-- What is in the fridge, and what it makes -->
+        <section id="wine" hidden>
+          <div class="intro">
+            <div>
+              <p class="eyebrow">To taste</p>
+              <h1>Wine</h1>
+            </div>
+            <div class="intro-actions">
+              <label class="inline-select">For <select id="wine-for"></select></label>
+            </div>
+          </div>
+          <p class="lead">Bottles to try, among wines the SAQ usually carries: rate them, keep a tasting note,
+            and the picks below follow what each of you liked. Stock and prices change, so each wine links
+            to a search at the SAQ; prices are rough.</p>
+          <section class="wine-picks">
+            <h2>To try next</h2>
+            <p class="muted" id="wine-picks-note"></p>
+            <div class="wine-grid" id="wine-picks"></div>
+          </section>
+          <h2 class="wine-all">All the wines</h2>
+          <div class="filters">
+            <input id="wine-search" type="search" placeholder="Search a wine, a grape, a region…" aria-label="Search a wine">
+            <label>Style <select id="wine-style"></select></label>
+            <label>Country <select id="wine-country"></select></label>
+            <label>Price <select id="wine-price"></select></label>
+            <label>Show <select id="wine-show"></select></label>
+          </div>
+          <div id="wine-list"></div>
+          <details class="wine-add" id="wine-add">
+            <summary>Add a bottle that is not in the list</summary>
+            <form id="wine-form" class="wine-form" autocomplete="off">
+              <label>Producer <input id="wine-producer" maxlength="80" required placeholder="e.g. Domaine des Côtes d'Ardoise"></label>
+              <label>Wine <input id="wine-name" maxlength="100" required placeholder="e.g. Seigneur Blanc"></label>
+              <label>Style <select id="wine-new-style"></select></label>
+              <label>Country <input id="wine-new-country" maxlength="60" placeholder="e.g. Canada"></label>
+              <label>Region <input id="wine-new-region" maxlength="60" placeholder="e.g. Québec"></label>
+              <label>Grapes <input id="wine-new-grapes" maxlength="200" placeholder="Separated by commas"></label>
+              <label>Price <select id="wine-new-price"></select></label>
+              <div class="form-actions"><button class="button button-primary" type="submit">Add the bottle</button></div>
+              <p class="form-error" id="wine-error" role="alert"></p>
+            </form>
+          </details>
+        </section>
+
         <section id="fridge" hidden>
           <p class="eyebrow">Shared by both of you</p>
           <h1>What's in the fridge?</h1>
@@ -385,6 +429,21 @@
       <p id="photo-caption"></p>
       <p class="muted small" id="photo-meta"></p>
       <div class="form-actions" id="photo-actions"></div>
+    </dialog>
+
+    <dialog class="dialog" id="wine-dialog" aria-labelledby="wine-dialog-heading">
+      <form id="wine-note-form" autocomplete="off">
+        <h2 id="wine-dialog-heading">Tasting note</h2>
+        <p class="dialog-note" id="wine-dialog-wine"></p>
+        <label>Stars <select id="wine-note-stars"></select></label>
+        <label>Tasted on <input id="wine-note-day" type="date"></label>
+        <label>Note <textarea id="wine-note-text" rows="4" maxlength="600" placeholder="What it smelled and tasted like, with what you drank it, would you buy it again?"></textarea></label>
+        <p class="form-error" id="wine-note-error" role="alert"></p>
+        <div class="form-actions">
+          <button class="button" id="wine-note-cancel" type="button">Cancel</button>
+          <button class="button button-primary" type="submit">Save</button>
+        </div>
+      </form>
     </dialog>
 
     <datalist id="known-cuisines"></datalist>

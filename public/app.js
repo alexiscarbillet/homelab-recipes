@@ -158,12 +158,12 @@ function stars(value) {
 
 // ---------------------------------------------------------------- routing
 
-const VIEWS = ["browse", "recipe", "editor", "for-you", "survey", "pairings", "fridge", "ingredients"];
+const VIEWS = ["browse", "recipe", "editor", "for-you", "survey", "pairings", "fridge", "ingredients", "wine"];
 
 function show(view, tab = null) {
   for (const id of VIEWS) $(id).hidden = id !== view;
   $("today").hidden = !(view === "browse" && mode === "recipes" && todayData?.recipe);
-  for (const name of ["recipes", "pastry", "bread", "drinks", "fridge", "ingredients", "for-you", "pairings"]) {
+  for (const name of ["recipes", "pastry", "bread", "drinks", "wine", "fridge", "ingredients", "for-you", "pairings"]) {
     const link = $(`tab-${name}`);
     if (name === tab) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   }
@@ -198,6 +198,10 @@ async function route() {
   if (hash === "/drinks") return browse("drinks");
   if (hash === "/pastry") return browse("pastry");
   if (hash === "/bread") return browse("bread");
+  if (hash === "/wine") {
+    show("wine", "wine");
+    return loadWines();
+  }
   if (hash === "/fridge") {
     show("fridge", "fridge");
     return loadFridge();
@@ -1678,3 +1682,244 @@ async function renderIngredients() {
 
 $("ingredient-search").addEventListener("input", renderIngredients);
 $("ingredient-kind").addEventListener("change", renderIngredients);
+
+// ---------------------------------------------------------------- wine
+
+let wineData = null;           // GET /api/wines
+let wineFor = null;            // whose picks: user1, user2 or both
+let wineEditing = null;        // the wine of the tasting-note dialog
+const wineFilters = { search: "", style: "", country: "", price: "", show: "all" };
+const plainText = (value) => value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+async function loadWines() {
+  if (!wineFor) wineFor = me.person ?? "both";
+  try {
+    if (!recipes.length) await loadRecipes();
+    wineData = await request(`/api/wines?for=${wineFor}`);
+  } catch (error) {
+    return pageError(error);
+  }
+  fillSelect($("wine-for"), [["user1", nameOf("user1")], ["user2", nameOf("user2")], ["both", "Both of us"]], wineFor);
+  const styles = wineData.styles.map((style) => [style.id, style.label]);
+  fillSelect($("wine-style"), [["", "All styles"], ...styles], wineFilters.style);
+  const countries = [...new Set(wineData.wines.map((item) => item.country).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  fillSelect($("wine-country"), [["", "All countries"], ...countries.map((country) => [country, country])], wineFilters.country);
+  fillSelect($("wine-price"), [["", "Any price"], ...Object.entries(wineData.prices)], wineFilters.price);
+  fillSelect($("wine-show"), [["all", "All"], ["untried", "Not tasted by me"], ["tried", "Tasted by me"], ["wish", "I want to try"],
+    ["both-liked", "We both liked"], ["added", "Added by us"]], wineFilters.show);
+  fillSelect($("wine-new-style"), styles, $("wine-new-style").value || "medium-red");
+  fillSelect($("wine-new-price"), [["", "Don't know"], ...Object.entries(wineData.prices)], $("wine-new-price").value);
+  $("wine-add").hidden = !canWrite();
+  renderWinePicks();
+  renderWines();
+}
+
+const priceText = (price) => "$".repeat(price);
+const wineTitle = (item) => `${item.producer} ${item.name}`;
+
+function wineStars(item) {
+  const row = make("div", "wine-rating");
+  if (canWrite()) {
+    const mine = item.ratings[me.person]?.stars ?? null;
+    const group = make("div", "rate");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", `Your rating of ${wineTitle(item)}`);
+    for (let value = 1; value <= 5; value += 1) {
+      group.append(button(mine !== null && value <= mine ? "★" : "☆", "star", () => saveWineRating(item, { stars: mine === value ? null : value }),
+        { "aria-label": `${value} star${value === 1 ? "" : "s"}`, "aria-pressed": String(mine === value) }));
+    }
+    row.append(group);
+  }
+  for (const person of ["user1", "user2"]) {
+    if (person === me.person) continue;
+    const entry = item.ratings[person];
+    const other = make("span", "other-rating", `${nameOf(person)}: `);
+    other.append(entry?.stars ? stars(entry.stars) : make("span", "muted", "not tasted"));
+    row.append(other);
+  }
+  return row;
+}
+
+function wineCard(item, reasons = null) {
+  const node = make("article", `wine-card style-${item.style}`);
+  node.append(make("p", "eyebrow", [item.region, item.country].filter(Boolean).join(" · ") || "Wine"));
+  const title = make("h3");
+  title.append(make("span", "wine-producer", item.producer), " ", make("span", "", item.name));
+  node.append(title);
+  const facts = [wineData.styles.find((style) => style.id === item.style)?.label, item.grapes.join(", "),
+    item.price ? `${priceText(item.price)} (${wineData.prices[item.price]})` : ""].filter(Boolean);
+  node.append(make("p", "wine-facts", facts.join(" · ")));
+  if (reasons?.length) {
+    const list = make("ul", "reasons");
+    for (const reason of reasons) list.append(make("li", "", reason));
+    node.append(list);
+  }
+  if (item.about) node.append(make("p", "", item.about));
+  if (item.pairs) node.append(make("p", "hint", `With: ${item.pairs}`));
+  node.append(wineStars(item));
+  for (const person of ["user1", "user2"]) {
+    const entry = item.ratings[person];
+    if (!entry?.note && !entry?.day) continue;
+    const note = make("p", "wine-note");
+    note.append(make("strong", "", person === me.person ? "Your note" : `${nameOf(person)}'s note`),
+      entry.day ? ` (${formatDay(entry.day)})` : "", entry.note ? `: ${entry.note}` : "");
+    node.append(note);
+  }
+  const links = make("div", "wine-links");
+  const saq = make("a", "", "Find it at the SAQ");
+  saq.href = item.saq;
+  saq.target = "_blank";
+  saq.rel = "noopener noreferrer";
+  links.append(saq);
+  if (item.dish) links.append(button("Recipes to go with it", "text-button", () => browseWith("recipes", { search: item.dish })));
+  if (canWrite()) {
+    const wished = item.wish[me.person];
+    links.append(button(wished ? "♥ Want to try" : "♡ Want to try", "text-button", () => toggleWish(item, !wished), { "aria-pressed": String(wished) }));
+    links.append(button(item.ratings[me.person] ? "Edit my note" : "Tasting note", "text-button", () => openWineNote(item)));
+    if (item.addedBy === me.person) links.append(button("Remove", "text-button text-button-danger", () => removeWine(item)));
+  }
+  const others = ["user1", "user2"].filter((person) => person !== me.person && item.wish[person]);
+  if (others.length) node.append(make("p", "hint", `${others.map(nameOf).join(" and ")} wants to try it.`));
+  node.append(links);
+  return node;
+}
+
+function renderWinePicks() {
+  const { items, noAlcohol } = wineData.recommendations;
+  const byId = new Map(wineData.wines.map((item) => [item.id, item]));
+  const rated = wineData.wines.some((item) => (wineFor === "both" ? ["user1", "user2"] : [wineFor]).some((person) => item.ratings[person]?.stars));
+  $("wine-picks-note").textContent = noAlcohol
+    ? "No picks: the survey says no alcohol."
+    : rated ? "From the stars given: more of what was liked, less of what was not, and a style not tasted yet."
+      : "A first tour, one wine per style. Rate what you taste and the picks follow your taste.";
+  $("wine-picks").replaceChildren(...items.map((pick) => byId.get(pick.id)).filter(Boolean)
+    .map((item) => wineCard(item, items.find((pick) => pick.id === item.id).reasons)));
+}
+
+function wineMatches(item) {
+  const mine = me.person ? item.ratings[me.person] : null;
+  if (wineFilters.style && item.style !== wineFilters.style) return false;
+  if (wineFilters.country && item.country !== wineFilters.country) return false;
+  if (wineFilters.price && String(item.price) !== wineFilters.price) return false;
+  if (wineFilters.show === "untried" && mine?.stars) return false;
+  if (wineFilters.show === "tried" && !mine?.stars) return false;
+  if (wineFilters.show === "wish" && !(me.person && item.wish[me.person])) return false;
+  if (wineFilters.show === "both-liked" && !(item.ratings.user1?.stars >= 4 && item.ratings.user2?.stars >= 4)) return false;
+  if (wineFilters.show === "added" && !item.addedBy) return false;
+  const words = plainText(wineFilters.search.trim());
+  if (words && !plainText([item.producer, item.name, item.country, item.region, ...item.grapes, item.about, item.pairs].join(" ")).includes(words)) return false;
+  return true;
+}
+
+function renderWines() {
+  const list = $("wine-list");
+  list.replaceChildren();
+  for (const style of wineData.styles) {
+    const items = wineData.wines.filter((item) => item.style === style.id && wineMatches(item))
+      .sort((a, b) => a.price - b.price || wineTitle(a).localeCompare(wineTitle(b)));
+    if (!items.length) continue;
+    const section = make("section", "wine-group");
+    section.append(make("h3", "", style.label), make("p", "muted", style.about));
+    const grid = make("div", "wine-grid");
+    grid.append(...items.map((item) => wineCard(item)));
+    section.append(grid);
+    list.append(section);
+  }
+  if (!list.children.length) list.append(make("p", "empty", "No wine matches."));
+}
+
+async function saveWineRating(item, patch) {
+  const current = item.ratings[me.person] ?? { stars: null, note: "", day: null };
+  const body = { stars: current.stars, note: current.note ?? "", day: current.day, ...patch };
+  if (body.stars && !body.day && patch.stars) body.day = today();
+  try {
+    await request(`/api/wines/${encodeURIComponent(item.id)}/rating`, { method: "PUT", body });
+    await loadWines();
+  } catch (error) {
+    pageError(error);
+  }
+}
+
+async function toggleWish(item, wish) {
+  try {
+    await request(`/api/wines/${encodeURIComponent(item.id)}/wish`, { method: "PUT", body: { wish } });
+    await loadWines();
+  } catch (error) {
+    pageError(error);
+  }
+}
+
+async function removeWine(item) {
+  if (!confirm(`Remove ${wineTitle(item)} and its notes?`)) return;
+  try {
+    await request(`/api/wines/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+    await loadWines();
+  } catch (error) {
+    pageError(error);
+  }
+}
+
+function openWineNote(item) {
+  wineEditing = item;
+  const mine = item.ratings[me.person] ?? { stars: null, note: "", day: null };
+  $("wine-dialog-wine").textContent = wineTitle(item);
+  fillSelect($("wine-note-stars"), [["", "Not rated"], ["1", "★ 1"], ["2", "★★ 2"], ["3", "★★★ 3"], ["4", "★★★★ 4"], ["5", "★★★★★ 5"]],
+    mine.stars ? String(mine.stars) : "");
+  $("wine-note-day").value = mine.day ?? today();
+  $("wine-note-text").value = mine.note ?? "";
+  showMessage($("wine-note-error"), "");
+  $("wine-dialog").showModal();
+}
+
+$("wine-note-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await request(`/api/wines/${encodeURIComponent(wineEditing.id)}/rating`, { method: "PUT", body: {
+      stars: $("wine-note-stars").value ? Number($("wine-note-stars").value) : null,
+      day: $("wine-note-day").value || null,
+      note: $("wine-note-text").value
+    } });
+    $("wine-dialog").close();
+    await loadWines();
+  } catch (error) {
+    showMessage($("wine-note-error"), error.message);
+  }
+});
+$("wine-note-cancel").addEventListener("click", () => $("wine-dialog").close());
+
+$("wine-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await request("/api/wines", { method: "POST", body: {
+      producer: $("wine-producer").value,
+      name: $("wine-name").value,
+      style: $("wine-new-style").value,
+      country: $("wine-new-country").value,
+      region: $("wine-new-region").value,
+      grapes: $("wine-new-grapes").value,
+      price: $("wine-new-price").value ? Number($("wine-new-price").value) : null
+    } });
+    $("wine-form").reset();
+    showMessage($("wine-error"), "");
+    Object.assign(wineFilters, { show: "added", search: "", style: "", country: "", price: "" });
+    $("wine-search").value = "";
+    await loadWines();
+  } catch (error) {
+    showMessage($("wine-error"), error.message);
+  }
+});
+
+$("wine-for").addEventListener("change", () => {
+  wineFor = $("wine-for").value;
+  loadWines();
+});
+for (const [id, key] of [["wine-style", "style"], ["wine-country", "country"], ["wine-price", "price"], ["wine-show", "show"]]) {
+  $(id).addEventListener("change", () => {
+    wineFilters[key] = $(id).value;
+    renderWines();
+  });
+}
+$("wine-search").addEventListener("input", () => {
+  wineFilters.search = $("wine-search").value;
+  renderWines();
+});
