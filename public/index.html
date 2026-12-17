@@ -30,7 +30,11 @@
 
       <nav class="tabs" aria-label="Sections">
         <a href="#/" id="tab-recipes">Recipes</a>
+        <a href="#/pastry" id="tab-pastry">Pastry</a>
+        <a href="#/bread" id="tab-bread">Bread</a>
         <a href="#/drinks" id="tab-drinks">Drinks</a>
+        <a href="#/fridge" id="tab-fridge">Fridge</a>
+        <a href="#/ingredients" id="tab-ingredients">Ingredients</a>
         <a href="#/for-you" id="tab-for-you">For you</a>
         <a href="#/pairings" id="tab-pairings">Pairings</a>
       </nav>
@@ -178,6 +182,50 @@
         </section>
 
         <!-- The pairing guide -->
+        <!-- What is in the fridge, and what it makes -->
+        <section id="fridge" hidden>
+          <p class="eyebrow">Shared by both of you</p>
+          <h1>What's in the fridge?</h1>
+          <p class="lead">Add what you have; the recipes below use it, the ones you can make right now first.
+            Items close to their use-by day push the recipes that use them up.</p>
+          <div class="fridge-panels">
+            <div class="panel">
+              <h2>Fridge</h2>
+              <form class="fridge-add" id="fridge-form">
+                <input id="fridge-name" list="fridge-known" maxlength="60" placeholder="Eggs, spinach, chicken…" aria-label="Ingredient" required>
+                <input id="fridge-use-by" type="date" aria-label="Use by (optional)" title="Use by (optional)">
+                <button class="button button-primary" type="submit">Add</button>
+              </form>
+              <p class="chips" id="fridge-items"></p>
+              <button class="text-button" id="fridge-clear" type="button" hidden>Empty the fridge</button>
+            </div>
+            <div class="panel">
+              <h2>Always in the cupboard</h2>
+              <p class="hint">Never counted as missing. "spices" covers the usual dried spices.</p>
+              <form class="fridge-add" id="cupboard-form">
+                <input id="cupboard-name" list="fridge-known" maxlength="60" placeholder="Butter, rice, soy sauce…" aria-label="Staple" required>
+                <button class="button" type="submit">Add</button>
+              </form>
+              <p class="chips" id="cupboard-items"></p>
+            </div>
+          </div>
+          <datalist id="fridge-known"></datalist>
+          <label class="check"><input type="checkbox" id="fridge-drinks"> Include drinks</label>
+          <div id="fridge-results"></div>
+        </section>
+
+        <!-- Ingredients to discover -->
+        <section id="ingredients" hidden>
+          <p class="eyebrow">To discover</p>
+          <h1>Ingredients</h1>
+          <p class="lead">Spices, herbs, flowers, flours, vegetables, fruit, nuts, mushrooms and cuts of meat: what they are, how to use them, and the recipes that do.</p>
+          <div class="filters">
+            <input id="ingredient-search" type="search" placeholder="Search an ingredient…" aria-label="Search an ingredient">
+            <label>Kind <select id="ingredient-kind"></select></label>
+          </div>
+          <div id="ingredient-list"></div>
+        </section>
+
         <section id="pairings" class="guide" hidden>
           <p class="eyebrow">Guide</p>
           <h1>What to drink with it</h1>

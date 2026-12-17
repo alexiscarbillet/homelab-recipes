@@ -8,12 +8,28 @@ private content repository and can also be written in the app.
 
 ## Features
 
-- Tabs: Recipes (food), Drinks (cocktails, mocktails, wine, beer, tea, coffee, hot chocolate,
-  smoothies...), For you (suggestions) and Pairings (a guide).
+- Tabs: Recipes (food), Pastry (pastries, and cakes among the desserts), Bread, Drinks (cocktails,
+  mocktails, wine, beer, tea, coffee, hot chocolate, smoothies...), Fridge, Ingredients, For you
+  (suggestions) and Pairings (a guide).
+- Fridge: one shared list of what is in the fridge (with an optional use-by date) and what is
+  always in the cupboard (seeded once with salt, pepper, oil, sugar, flour, vinegar, baking powder
+  and "spices", which covers the usual dried spices). It shows the recipes ready to cook, then
+  those missing one or two ingredients, the ones using what goes off soonest first. Ingredient
+  lines are reduced to their words, without amounts, units, plurals or descriptions, with
+  synonyms (courgette and zucchini, coriander and cilantro...); water, ice, salt, pepper and
+  optional or garnish lines never count (`src/fridge.js`). Food only, unless drinks are asked for.
+- Ingredients: notes and tips on what to try cooking with, grouped by kind: spices, herbs,
+  flowers, chillies, flours, grains, ferments and sauces, sugars, dairy, nuts and seeds,
+  vegetables, fruit, mushrooms, beef, pork, lamb, chicken and duck, the sea, tea and coffee, and
+  baking (`src/ingredients.js`, `src/ingredients-more.js`), each with the recipes that use it.
+  Cuts of meat show a drawing of the animal with the part lit up, and each animal's group opens
+  with the whole drawing: a part leads to its cut (`public/cuts.js`). An ingredient's terms match
+  from the start of a word, its words whole, so "apple" does not find pineapple.
 - Today, on the Recipes tab: a recipe, a drink and an ingredient of the day (with a note, a tip
   and the recipes that use it). Chosen at the first visit of the day in the server's time zone
   (`TZ`), the same for both, never one picked in the last 60 days nor one with an ingredient either
-  person avoids, and no alcoholic drink if either answered no to alcohol.
+  person avoids, and no alcoholic drink if either answered no to alcohol. The ingredient of the
+  day is never an everyday vegetable, fruit or nut.
 - Browse: search (title, ingredients, cuisines, techniques), filters by course, cuisine, level and
   time, favorites or one of one's lists, sorted by name, rating, newest, quickest or not made yet.
 - A recipe: ingredients in groups, a serving scaler (grams and millilitres stay whole, other
@@ -146,6 +162,12 @@ Run the tests with `npm test`.
 - `POST /api/lists`, `PUT`/`DELETE /api/lists/:id`, `PUT`/`DELETE /api/lists/:id/recipes/:recipeId`.
   Another person's list answers 404, like one that does not exist.
 - `GET /api/today`: the day's recipe, drink and ingredient.
+- `GET /api/fridge?drinks=1`: the fridge and cupboard lists, the ingredient names to suggest, and
+  the matching recipes (`{ id, missing, uses, soon }`). `POST /api/fridge` (`{ kind: "fridge" |
+  "cupboard", name, useBy? }`), `DELETE /api/fridge/:id`, `DELETE /api/fridge` (empties the
+  fridge): either person; a certificate not linked to a person only reads.
+- `GET /api/ingredients`: the kinds and every ingredient with its note, tip, cut of meat if any and
+  the recipes that use it.
 - `GET`/`PUT /api/survey`: both surveys and the choices; `PUT` saves one's own.
 - `GET /api/suggestions?for=user1|user2|both`: sections of recipe ids with their reasons.
 - `POST /api/recipes/:id/photos?caption=&cooked=` (body: a JPEG, `Content-Type: image/jpeg`, 4 MiB

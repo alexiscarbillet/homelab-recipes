@@ -8,7 +8,8 @@ import { gzipSync } from "node:zlib";
 import { createContent, recipeColumns } from "./content.js";
 import { createDatabase, defaultDatabasePath, listPeople, PEOPLE, renamePerson } from "./database.js";
 import { authzMetrics, identityFromRequest, recordDenied, userList } from "./identity.js";
-import { INGREDIENTS, pickOfDay } from "./ingredients.js";
+import { commonIngredients, fridgeMatches, itemName } from "./fridge.js";
+import { INGREDIENT_KINDS, INGREDIENTS, ingredientPattern, pickOfDay } from "./ingredients.js";
 import { pairingHint } from "./pairing.js";
 import { cleanText, COURSES, DIFFICULTIES, DRINK_TYPES, mainSpirit, normalizeRecipe, RecipeError, slugify } from "./recipe.js";
 import { avoided, CUISINE_CHOICES, DIET_CHOICES, emptySurvey, normalizeSurvey, suggestions, TECHNIQUE_CHOICES } from "./suggest.js";
@@ -26,6 +27,7 @@ const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../public")
 const STATIC_FILES = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
+  ["/cuts.js", ["cuts.js", "text/javascript; charset=utf-8"]],
   ["/styles.css", ["styles.css", "text/css; charset=utf-8"]],
   ["/favicon.svg", ["favicon.svg", "image/svg+xml"]],
   ["/icon-192.png", ["icon-192.png", "image/png"]],
@@ -572,9 +574,9 @@ export function createApp({
 
   // The recipes whose ingredients (or title) name an ingredient of the day.
   function usingIngredient(ingredient) {
-    const terms = ingredient.terms.map((term) => term.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase());
+    const pattern = ingredientPattern(ingredient);
     return database.prepare("SELECT id, search FROM recipes WHERE retired = 0 ORDER BY title COLLATE NOCASE").all()
-      .filter((row) => terms.some((term) => row.search.includes(term))).map((row) => row.id);
+      .filter((row) => pattern.test(row.search)).map((row) => row.id);
   }
 
   // The recipe, drink and ingredient of the day: chosen at the first visit of the day and kept.
@@ -600,8 +602,10 @@ export function createApp({
     const drinks = rows.filter((row) => row.course === "drink" && !(noAlcohol && row.alcoholic === 1));
     if (!pick || (!live(pick.recipe_id) && food.length) || (!live(pick.drink_id) && drinks.length)) {
       // Among the ingredients some recipe uses, when there are any.
-      const used = INGREDIENTS.filter((entry) => usingIngredient(entry).length);
-      const pool = used.length ? used : INGREDIENTS;
+      // Not the everyday vegetables, fruit and nuts: the day's ingredient is one to discover.
+      const rare = INGREDIENTS.filter((entry) => !entry.common);
+      const used = rare.filter((entry) => usingIngredient(entry).length);
+      const pool = used.length ? used : rare;
       const ingredient = pick?.ingredient ?? pool[pickOfDay(pool.length, day)].name;
       pick = {
         day,
@@ -898,6 +902,69 @@ export function createApp({
       }
       database.prepare("UPDATE recipes SET cover_photo = ? WHERE id = ?").run(photo, row.id);
       return sendJson(response, 200, { recipe: fullView(recipeRow(row.id), me) });
+    }
+
+    // The fridge and the cupboard: one shared list; either person adds and removes, anybody reads.
+    // GET also gives the recipes they make (fridge.js): ready, or missing one or two ingredients.
+    if (method === "GET" && pathname === "/api/fridge") {
+      const drinks = url.searchParams.get("drinks") === "1";
+      const items = database.prepare("SELECT id, kind, name, use_by, added_by, added_at FROM fridge_items ORDER BY name").all();
+      const view = (row) => ({ id: row.id, name: row.name, useBy: row.use_by, addedBy: row.added_by, addedAt: row.added_at });
+      const rows = database.prepare("SELECT id, course, ingredients FROM recipes WHERE retired = 0").all()
+        .map((row) => ({ id: row.id, course: row.course, ingredients: parse(row.ingredients) }));
+      const fridge = items.filter((row) => row.kind === "fridge");
+      const matches = fridgeMatches(rows.filter((row) => drinks || row.course !== "drink"),
+        fridge.map((row) => ({ name: row.name, useBy: row.use_by })),
+        items.filter((row) => row.kind === "cupboard").map((row) => row.name), localDay(clock()));
+      return sendJson(response, 200, {
+        fridge: fridge.map(view),
+        cupboard: items.filter((row) => row.kind === "cupboard").map(view),
+        known: commonIngredients(rows),
+        matches
+      });
+    }
+
+    if (method === "POST" && pathname === "/api/fridge") {
+      linked(me, "fridge.write", pathname);
+      const body = await readJson(request);
+      const kind = body.kind ?? "fridge";
+      if (!["fridge", "cupboard"].includes(kind)) throw new HttpError(400, "kind must be fridge or cupboard.");
+      const name = itemName(body.name);
+      if (!name || name.length > 60) throw new HttpError(400, "Name an ingredient (60 characters at most).");
+      const useBy = body.useBy ?? null;
+      if (useBy !== null && (kind !== "fridge" || !/^\d{4}-\d{2}-\d{2}$/.test(useBy) || Number.isNaN(Date.parse(useBy)))) {
+        throw new HttpError(400, "useBy must be a day (YYYY-MM-DD), for the fridge only.");
+      }
+      if (database.prepare("SELECT count(*) AS n FROM fridge_items").get().n >= 300) throw new HttpError(400, "The lists are full (300 items).");
+      database.prepare(`INSERT INTO fridge_items (id, kind, name, use_by, added_by, added_at) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (kind, name) DO UPDATE SET use_by = excluded.use_by`).run(randomUUID(), kind, name, useBy, me.person, now());
+      return sendJson(response, 201, { ok: true });
+    }
+
+    if (method === "DELETE" && pathname === "/api/fridge") {
+      linked(me, "fridge.write", pathname);
+      database.prepare("DELETE FROM fridge_items WHERE kind = 'fridge'").run();
+      return sendJson(response, 200, { ok: true });
+    }
+
+    const fridgeItem = routeMatch(pathname, /^\/api\/fridge\/([^/]+)$/);
+    if (fridgeItem && method === "DELETE") {
+      linked(me, "fridge.write", pathname);
+      if (!database.prepare("DELETE FROM fridge_items WHERE id = ?").run(fridgeItem[0]).changes) throw new HttpError(404, "Not in the lists.");
+      return sendJson(response, 200, { ok: true });
+    }
+
+    // Ingredients to discover, by kind, each with the recipes that use it (most used first).
+    if (method === "GET" && pathname === "/api/ingredients") {
+      const rows = database.prepare("SELECT id, search FROM recipes WHERE retired = 0 ORDER BY title COLLATE NOCASE").all();
+      return sendJson(response, 200, {
+        kinds: INGREDIENT_KINDS.map(([id, label]) => ({ id, label })),
+        ingredients: INGREDIENTS.map((entry) => {
+          const pattern = ingredientPattern(entry);
+          return { name: entry.name, kind: entry.kind, cut: entry.cut ?? null, about: entry.about, tip: entry.tip,
+            term: entry.words[0] ?? entry.terms[0], recipes: rows.filter((row) => pattern.test(row.search)).map((row) => row.id) };
+        })
+      });
     }
 
     if (method === "GET" && pathname === "/api/today") {

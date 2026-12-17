@@ -1,6 +1,8 @@
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { DEFAULT_STAPLES } from "./fridge.js";
 
 export function defaultDatabasePath() {
   return process.env.DB_PATH || join(process.cwd(), "data", "recipes.sqlite");
@@ -151,10 +153,35 @@ export function createDatabase(dbPath = defaultDatabasePath()) {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS photos_recipe_idx ON photos(recipe_id, created_at);
 
+    -- Small flags of the app itself (cupboard_seeded...).
+    CREATE TABLE IF NOT EXISTS app_state (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    ) STRICT;
+
+    -- What is in the fridge, and the staples always in the cupboard (fridge.js): one shared list
+    -- for the household, written by either person. use_by is a day (YYYY-MM-DD) or null.
+    CREATE TABLE IF NOT EXISTS fridge_items (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('fridge', 'cupboard')),
+      name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
+      use_by TEXT,
+      added_by TEXT NOT NULL CHECK (added_by IN ('user1', 'user2', 'app')),
+      added_at TEXT NOT NULL,
+      UNIQUE (kind, name)
+    ) STRICT;
+
     CREATE INDEX IF NOT EXISTS comments_recipe_idx ON comments(recipe_id, created_at);
     CREATE INDEX IF NOT EXISTS cooked_recipe_idx ON cooked(recipe_id, day);
     CREATE INDEX IF NOT EXISTS list_recipes_recipe_idx ON list_recipes(recipe_id);
   `);
+  // The cupboard starts with the usual staples, once (removing them later is kept).
+  const seeded = database.prepare("SELECT value FROM app_state WHERE key = 'cupboard_seeded'").get();
+  if (!seeded) {
+    const insert = database.prepare("INSERT OR IGNORE INTO fridge_items (id, kind, name, use_by, added_by, added_at) VALUES (?, 'cupboard', ?, NULL, 'app', ?)");
+    for (const name of DEFAULT_STAPLES) insert.run(randomUUID(), name, new Date().toISOString());
+    database.prepare("INSERT INTO app_state (key, value) VALUES ('cupboard_seeded', '1')").run();
+  }
   return database;
 }
 

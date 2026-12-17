@@ -1,3 +1,5 @@
+import { ANIMALS, cutDrawing } from "./cuts.js";
+
 const $ = (id) => document.getElementById(id);
 
 const COURSE_LABELS = {
@@ -21,9 +23,21 @@ let lists = [];
 let sync = null;
 let current = null;        // the recipe shown
 let scale = 1;             // servings multiplier on the recipe page
-let mode = "recipes";      // the list shown: "recipes" (food) or "drinks"
+let mode = "recipes";      // the list shown: "recipes" (all food), "pastry" (with cakes), "bread" or "drinks"
+// Cakes are mostly filed as desserts: the Pastry tab takes them in by their name.
+const CAKE = /\b(cakes?|g[aâ]teaux?|tortes?|cheesecakes?|brownies?|muffins?|cupcakes?|sponge|roulade|bundt|madeleines?|financiers?|friands?|lamingtons?|swiss roll|battenberg)\b/i;
+const isPastry = (recipe) => recipe.course === "pastry" || (recipe.course === "dessert" && CAKE.test(recipe.title));
+const modeOf = (recipe) => recipe.course === "drink" ? "drinks" : isPastry(recipe) ? "pastry" : recipe.course === "bread" ? "bread" : "recipes";
+const MODES = {
+  recipes: { path: "/", title: "Recipes", one: "recipe", many: "recipes", search: "Search a dish, an ingredient, a cuisine…" },
+  pastry: { path: "/pastry", title: "Pastry and cakes", one: "pastry", many: "pastries and cakes", search: "Search a pastry, a cake, a technique…" },
+  bread: { path: "/bread", title: "Bread", one: "bread", many: "breads", search: "Search a bread, a flour, a technique…" },
+  drinks: { path: "/drinks", title: "Drinks", one: "drink", many: "drinks", search: "Search a drink, a spirit, a tea…" }
+};
 let todayData = null;      // the recipe, drink and ingredient of the day
 let suggestFor = null;     // whose suggestions: user1, user2 or both
+let ingredientData = null; // the Ingredients section (GET /api/ingredients), loaded once
+let fridgeData = null;     // the fridge, the cupboard and the recipes they make (GET /api/fridge)
 const PAGE = 60;           // cards drawn at a time in the list
 let limit = PAGE;          // cards drawn now; back to PAGE when the filters change
 const done = new Set();    // ingredients ticked on the recipe page
@@ -144,12 +158,12 @@ function stars(value) {
 
 // ---------------------------------------------------------------- routing
 
-const VIEWS = ["browse", "recipe", "editor", "for-you", "survey", "pairings"];
+const VIEWS = ["browse", "recipe", "editor", "for-you", "survey", "pairings", "fridge", "ingredients"];
 
 function show(view, tab = null) {
   for (const id of VIEWS) $(id).hidden = id !== view;
   $("today").hidden = !(view === "browse" && mode === "recipes" && todayData?.recipe);
-  for (const name of ["recipes", "drinks", "for-you", "pairings"]) {
+  for (const name of ["recipes", "pastry", "bread", "drinks", "fridge", "ingredients", "for-you", "pairings"]) {
     const link = $(`tab-${name}`);
     if (name === tab) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   }
@@ -161,7 +175,7 @@ function browseWith(target, patch) {
   mode = target;
   limit = PAGE;
   Object.assign(filters, { search: "", show: "all", course: "", type: "", spirit: "", alcohol: "", cuisine: "", difficulty: "", time: "" }, patch);
-  go(target === "drinks" ? "/drinks" : "/");
+  go(MODES[target].path);
 }
 
 function browse(nextMode) {
@@ -182,6 +196,16 @@ async function route() {
   let match;
   if (hash === "/" || hash === "") return browse("recipes");
   if (hash === "/drinks") return browse("drinks");
+  if (hash === "/pastry") return browse("pastry");
+  if (hash === "/bread") return browse("bread");
+  if (hash === "/fridge") {
+    show("fridge", "fridge");
+    return loadFridge();
+  }
+  if (hash === "/ingredients") {
+    show("ingredients", "ingredients");
+    return renderIngredients();
+  }
   if (hash === "/for-you") {
     show("for-you", "for-you");
     return renderSuggestions();
@@ -196,8 +220,8 @@ async function route() {
     if (!canWrite()) return go("/");
     show("editor", mode);
     openEditor(null);
-    if (mode === "drinks") {
-      $("f-course").value = "drink";
+    if (mode !== "recipes") {
+      $("f-course").value = { drinks: "drink", pastry: "pastry", bread: "bread" }[mode];
       toggleDrinkFields();
     }
     return;
@@ -215,10 +239,10 @@ async function route() {
       return pageError(error);
     }
     if (match[2] === "/edit") {
-      show("editor", current.course === "drink" ? "drinks" : "recipes");
+      show("editor", modeOf(current));
       return openEditor(current);
     }
-    show("recipe", current.course === "drink" ? "drinks" : "recipes");
+    show("recipe", modeOf(current));
     renderRecipe();
     if (match[2] === "/cook") openCook();
     return;
@@ -236,7 +260,8 @@ function fillSelect(select, entries, value) {
 }
 
 // The recipes of the current tab: food, or drinks.
-const inMode = (recipe) => (recipe.course === "drink") === (mode === "drinks");
+const inMode = (recipe) => mode === "recipes" ? recipe.course !== "drink"
+  : mode === "pastry" ? isPastry(recipe) : mode === "bread" ? recipe.course === "bread" : recipe.course === "drink";
 
 function renderFilters() {
   const shown = recipes.filter(inMode);
@@ -248,7 +273,7 @@ function renderFilters() {
   fillSelect($("filter-spirit"), [["", "All"], ...spirits.map((spirit) => [spirit, SPIRIT_LABELS[spirit]])], filters.spirit);
   $("spirit-field").hidden = mode !== "drinks";
   $("filter-alcohol").value = filters.alcohol;
-  $("course-field").hidden = mode === "drinks";
+  $("course-field").hidden = mode === "drinks" || mode === "bread";
   $("type-field").hidden = mode !== "drinks";
   $("alcohol-field").hidden = mode !== "drinks";
   fillSelect($("filter-show"), [
@@ -357,11 +382,11 @@ function renderBrowse() {
   renderSyncNote();
   const all = recipes.filter(inMode);
   const shown = all.filter(matches).sort(SORTS[filters.sort]);
-  const noun = mode === "drinks" ? "drink" : "recipe";
-  $("browse-title").textContent = mode === "drinks" ? "Drinks" : "Recipes";
-  $("search").placeholder = mode === "drinks" ? "Search a drink, a spirit, a tea…" : "Search a dish, an ingredient, a cuisine…";
+  const words = MODES[mode];
+  $("browse-title").textContent = words.title;
+  $("search").placeholder = words.search;
   $("browse-count").textContent = shown.length === all.length
-    ? `${all.length} ${noun}${all.length === 1 ? "" : "s"}`
+    ? `${all.length} ${all.length === 1 ? words.one : words.many}`
     : `${shown.length} of ${all.length}`;
   $("add-recipe").hidden = !canWrite();
   $("manage-lists").hidden = !canWrite();
@@ -369,7 +394,7 @@ function renderBrowse() {
     ? "Nothing here yet: open a recipe and use ♡ or Lists."
     : "No recipe matches. Try fewer filters.";
   $("cards").replaceChildren(...(shown.length ? shown.slice(0, limit).map(card) : all.length ? [make("p", "empty", empty)]
-    : mode === "drinks" && recipes.length ? [make("p", "empty", "No drinks yet.")] : []));
+    : mode !== "recipes" && recipes.length ? [make("p", "empty", `No ${words.many} yet.`)] : []));
   const more = $("show-more");
   more.hidden = shown.length <= limit;
   more.textContent = `Show more (${shown.length - limit} left)`;
@@ -754,7 +779,8 @@ function renderRecipe() {
   const page = $("recipe");
   const top = make("div", "recipe-top");
   const drink = current.course === "drink";
-  top.append(button(drink ? "← All drinks" : "← All recipes", "text-button", () => go(drink ? "/drinks" : "/")));
+  const home = modeOf(current);
+  top.append(button(`← All ${MODES[home].many}`, "text-button", () => go(MODES[home].path)));
   page.replaceChildren(top);
 
   const hero = make("header", "recipe-hero");
@@ -790,13 +816,14 @@ function renderRecipe() {
   const linkChip = (label, kind, target, patch) => {
     const chip = make("button", `chip chip-link chip-${kind}`, label);
     chip.type = "button";
-    chip.title = `Show every ${target === "drinks" ? "drink" : "recipe"} like this`;
+    chip.title = `Show every ${MODES[target].one} like this`;
     chip.addEventListener("click", () => browseWith(target, patch));
     chips.append(chip);
   };
   if (drink) linkChip(DRINK_LABELS[current.drinkType] ?? "Drink", "course", "drinks", { type: current.drinkType });
-  else linkChip(COURSE_LABELS[current.course], "course", "recipes", { course: current.course });
-  for (const cuisine of current.cuisines) linkChip(tagLabel(cuisine), "cuisine", drink ? "drinks" : "recipes", { cuisine });
+  else linkChip(COURSE_LABELS[current.course], "course", modeOf(current) === "recipes" ? "recipes" : modeOf(current),
+    modeOf(current) === "recipes" ? { course: current.course } : {});
+  for (const cuisine of current.cuisines) linkChip(tagLabel(cuisine), "cuisine", modeOf(current), { cuisine });
   if (current.spirit) linkChip(spiritLabel(current.spirit), "spirit", "drinks", { spirit: current.spirit });
   for (const tag of [...current.techniques, ...current.diets]) chips.append(make("span", "chip", tagLabel(tag)));
   heading.append(chips);
@@ -1460,3 +1487,194 @@ async function start() {
 }
 
 start();
+
+// ---------------------------------------------------------------- fridge
+
+async function loadFridge() {
+  try {
+    if (!recipes.length) await loadRecipes();
+    fridgeData = await request(`/api/fridge${$("fridge-drinks").checked ? "?drinks=1" : ""}`);
+    renderFridge();
+  } catch (error) {
+    pageError(error);
+  }
+}
+
+function soonText(useBy) {
+  const days = Math.round((Date.parse(useBy) - Date.parse(today())) / 86_400_000);
+  return days < 0 ? "past its date" : days === 0 ? "use today" : days === 1 ? "use tomorrow" : `use within ${days} days`;
+}
+
+function fridgeChip(item, kind) {
+  const chip = make("span", `chip fridge-chip${item.useBy && Date.parse(item.useBy) - Date.parse(today()) <= 3 * 86_400_000 ? " fridge-soon" : ""}`);
+  chip.append(item.name);
+  if (item.useBy) chip.append(make("small", "", ` · ${soonText(item.useBy)}`));
+  chip.title = kind === "fridge" ? `Added by ${nameOf(item.addedBy)}` : "Always in the cupboard";
+  if (canWrite()) {
+    const remove = button("×", "chip-remove", async () => {
+      try {
+        await request(`/api/fridge/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+        await loadFridge();
+      } catch (error) {
+        pageError(error);
+      }
+    }, { "aria-label": `Remove ${item.name}` });
+    chip.append(remove);
+  }
+  return chip;
+}
+
+function renderFridge() {
+  const data = fridgeData;
+  $("fridge-known").replaceChildren(...data.known.map((name) => option(name, "")));
+  $("fridge-items").replaceChildren(...(data.fridge.length ? data.fridge.map((item) => fridgeChip(item, "fridge"))
+    : [make("span", "hint", "Nothing yet: add what you have.")]));
+  $("cupboard-items").replaceChildren(...data.cupboard.map((item) => fridgeChip(item, "cupboard")));
+  for (const id of ["fridge-form", "cupboard-form"]) $(id).hidden = !canWrite();
+  $("fridge-clear").hidden = !canWrite() || !data.fridge.length;
+
+  const byId = new Map(recipes.map((recipe) => [recipe.id, recipe]));
+  const results = $("fridge-results");
+  results.replaceChildren();
+  if (!data.fridge.length) return;
+  const groups = [
+    ["Ready to cook", "Everything is in the fridge or the cupboard.", 0],
+    ["Missing one ingredient", "One thing to buy or borrow.", 1],
+    ["Missing two", "", 2]
+  ];
+  let any = false;
+  for (const [title, note, count] of groups) {
+    const found = data.matches.filter((match) => match.missing.length === count && byId.has(match.id)).slice(0, count ? 24 : 60);
+    if (!found.length) continue;
+    any = true;
+    const section = make("section", "suggest-section");
+    section.append(make("h2", "", `${title} (${found.length})`));
+    if (note) section.append(make("p", "hint", note));
+    const cards = make("div", "cards");
+    for (const match of found) {
+      const node = card(byId.get(match.id));
+      const body = node.querySelector(".card-body");
+      body.append(make("p", "fridge-uses", `Uses ${match.uses.join(", ")}`));
+      if (match.soon.length) body.append(make("p", "fridge-soon-note", `Saves ${match.soon.join(", ")}`));
+      if (match.missing.length) body.append(make("p", "fridge-missing", `Missing: ${match.missing.join(", ")}`));
+      cards.append(node);
+    }
+    section.append(cards);
+    results.append(section);
+  }
+  if (!any) results.append(make("p", "empty", "No recipe uses these yet. Add a few more things, or check the cupboard list."));
+}
+
+async function addFridgeItem(kind, nameInput, useByInput) {
+  const name = nameInput.value.trim();
+  if (!name) return;
+  try {
+    await request("/api/fridge", { method: "POST", body: { kind, name, useBy: useByInput?.value || null } });
+    nameInput.value = "";
+    if (useByInput) useByInput.value = "";
+    await loadFridge();
+    nameInput.focus();
+  } catch (error) {
+    pageError(error);
+  }
+}
+
+$("fridge-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  addFridgeItem("fridge", $("fridge-name"), $("fridge-use-by"));
+});
+$("cupboard-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  addFridgeItem("cupboard", $("cupboard-name"), null);
+});
+$("fridge-drinks").addEventListener("change", loadFridge);
+$("fridge-clear").addEventListener("click", async () => {
+  if (!confirm("Remove everything from the fridge list? The cupboard stays.")) return;
+  try {
+    await request("/api/fridge", { method: "DELETE" });
+    await loadFridge();
+  } catch (error) {
+    pageError(error);
+  }
+});
+
+// ---------------------------------------------------------------- ingredients to discover
+
+async function renderIngredients() {
+  try {
+    if (!recipes.length) await loadRecipes();
+    if (!ingredientData) {
+      ingredientData = await request("/api/ingredients");
+      fillSelect($("ingredient-kind"), [["", "All kinds"], ...ingredientData.kinds.map((kind) => [kind.id, kind.label])], "");
+    }
+  } catch (error) {
+    return pageError(error);
+  }
+  const words = $("ingredient-search").value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  const kind = $("ingredient-kind").value;
+  const byId = new Map(recipes.map((recipe) => [recipe.id, recipe]));
+  const list = $("ingredient-list");
+  list.replaceChildren();
+  for (const group of ingredientData.kinds) {
+    if (kind && group.id !== kind) continue;
+    const entries = ingredientData.ingredients
+      .filter((entry) => entry.kind === group.id)
+      .filter((entry) => !words || `${entry.name} ${entry.about}`.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().includes(words))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    if (!entries.length) continue;
+    const section = make("section", "ingredient-group");
+    section.append(make("h2", "", group.label));
+    const grid = make("div", "ingredient-grid");
+    if (ANIMALS[group.id]) {
+      // The whole animal: a click on a part goes to its cut below.
+      const chart = make("figure", "cut-chart");
+      const caption = make("figcaption", "hint", "Choose a part to see the cut.");
+      chart.append(cutDrawing(group.id, {
+        label: `${ANIMALS[group.id].label}: where each cut comes from`,
+        onPick: (cut) => {
+          const card = [...grid.children].find((node) => node.dataset.cut === cut);
+          if (!card) return;
+          card.scrollIntoView({ behavior: "smooth", block: "center" });
+          card.classList.remove("flash");
+          void card.offsetWidth;
+          card.classList.add("flash");
+        }
+      }), caption);
+      section.append(chart);
+    }
+    for (const entry of entries) {
+      const item = make("article", "ingredient-card");
+      item.append(make("h3", "", entry.name));
+      if (entry.cut && ANIMALS[entry.kind]) {
+        item.dataset.cut = entry.cut;
+        item.append(cutDrawing(entry.kind, { lit: entry.cut }));
+      }
+      item.append(make("p", "", entry.about), make("p", "hint", `Tip: ${entry.tip}`));
+      const used = entry.recipes.filter((id) => byId.has(id));
+      if (used.length) {
+        const links = make("p", "ingredient-recipes");
+        links.append(`${used.length} recipe${used.length === 1 ? "" : "s"}: `);
+        used.slice(0, 3).forEach((id, index) => {
+          if (index) links.append(", ");
+          const link = make("a", "", byId.get(id).title);
+          link.href = `#/r/${encodeURIComponent(id)}`;
+          links.append(link);
+        });
+        if (used.length > 3) {
+          links.append(" ");
+          links.append(button("see all", "text-button", () => browseWith("recipes", { search: entry.term })));
+        }
+        item.append(links);
+      } else {
+        item.append(make("p", "hint", "No recipe uses it yet: one to add."));
+      }
+      grid.append(item);
+    }
+    section.append(grid);
+    list.append(section);
+  }
+  if (!list.children.length) list.append(make("p", "empty", "No ingredient matches."));
+}
+
+$("ingredient-search").addEventListener("input", renderIngredients);
+$("ingredient-kind").addEventListener("change", renderIngredients);

@@ -10,6 +10,7 @@ import { createApp } from "../src/app.js";
 import { resetAuthzMetrics } from "../src/identity.js";
 import { pairingHint } from "../src/pairing.js";
 import { mainSpirit, normalizeRecipe, parseIngredientLine, RecipeError, slugify } from "../src/recipe.js";
+import { fridgeMatches, ingredientWords } from "../src/fridge.js";
 import { normalizeSurvey } from "../src/suggest.js";
 
 // What Traefik's passTLSClientCert middleware sends for a personal certificate.
@@ -517,4 +518,77 @@ test("the main spirit of a drink comes from its ingredients", () => {
   assert.equal(spirit(["120 ml prosecco", "60 ml Aperol", "soda water"]), "sparkling-wine");
   assert.equal(spirit(["50 ml Kahlúa", "50 ml cream"]), "liqueur");
   assert.equal(spirit(["200 ml orange juice", "ice"]), null);
+});
+
+test("fridge matching: words, plurals, synonyms, cupboard, spices and ranking", () => {
+  assert.deepEqual(ingredientWords("1 (400g) tin of Chopped Tomatoes"), ["tomato"]);
+  assert.deepEqual(ingredientWords("3 Zucchini, sliced"), ["courgette"]);
+  assert.deepEqual(ingredientWords("2 boneless chicken thighs"), ["chicken", "thigh"]);
+  const recipe = (id, lines) => ({ id, course: "main", ...normalizeRecipe({ title: id, course: "main", ingredients: lines, steps: ["Cook."] }, { id }) });
+  const recipes = [
+    recipe("omelette", ["3 eggs", "20 g butter", "salt and freshly ground black pepper", "chives, to serve"]),
+    recipe("spinach-eggs", ["200 g spinach", "4 eggs", "1 tsp ground cumin", "2 tbsp olive oil"]),
+    recipe("curry", ["500 g chicken thighs", "400 ml coconut milk", "1 onion"]),
+    recipe("salad", ["1 lettuce", "2 tomatoes"])
+  ];
+  const fridge = [{ name: "eggs", useBy: null }, { name: "butter", useBy: null }, { name: "spinach", useBy: "2026-12-18" }, { name: "chicken", useBy: null }];
+  const found = fridgeMatches(recipes, fridge, ["salt", "oil", "spices"], "2026-12-17");
+  assert.deepEqual(found.map((match) => [match.id, match.missing.length]), [["spinach-eggs", 0], ["omelette", 0], ["curry", 2]]);
+  assert.deepEqual(found[0].soon, ["spinach"]);
+  assert.deepEqual(found[2].missing, ["coconut milk", "onion"]);
+  // Without "spices" in the cupboard, the cumin is missing.
+  assert.deepEqual(fridgeMatches(recipes, fridge, ["salt", "oil"], "2026-12-17").find((match) => match.id === "spinach-eggs").missing, ["ground cumin"]);
+  // "chicken thighs" does not cover "chicken breast".
+  assert.equal(fridgeMatches([recipe("breast", ["2 chicken breasts"])], [{ name: "chicken thighs" }], [], "2026-12-17").length, 0);
+});
+
+test("fridge: a shared list both people change, anybody reads; cupboard starts with staples", async (t) => {
+  const { baseUrl, repo } = await startApp(t);
+  repo.write("pancakes", PANCAKES);
+  repo.commit("first");
+  await sync(baseUrl);
+
+  let { body: data } = await call(baseUrl, "/api/fridge", carol);
+  assert.ok(data.cupboard.some((item) => item.name === "salt"));
+  assert.deepEqual(data.fridge, []);
+  assert.equal((await call(baseUrl, "/api/fridge", carol, { method: "POST", body: { name: "eggs" } })).status, 403);
+  assert.equal((await call(baseUrl, "/api/fridge", bob, { method: "POST", body: { name: "  " } })).status, 400);
+  assert.equal((await call(baseUrl, "/api/fridge", bob, { method: "POST", body: { name: "milk", useBy: "soon" } })).status, 400);
+  assert.equal((await call(baseUrl, "/api/fridge", bob, { method: "POST", body: { name: "Eggs" } })).status, 201);
+  assert.equal((await call(baseUrl, "/api/fridge", alice, { method: "POST", body: { name: "milk", useBy: "2026-12-20" } })).status, 201);
+  ({ body: data } = await call(baseUrl, "/api/fridge", carol));
+  assert.deepEqual(data.fridge.map((item) => [item.name, item.useBy]), [["eggs", null], ["milk", "2026-12-20"]]);
+  assert.deepEqual(data.matches.map((match) => [match.id, match.missing]), [["pancakes", []]]);
+  const eggs = data.fridge.find((item) => item.name === "eggs");
+  assert.equal((await call(baseUrl, `/api/fridge/${eggs.id}`, alice, { method: "DELETE" })).status, 200);
+  assert.equal((await call(baseUrl, "/api/fridge", bob, { method: "DELETE" })).status, 200);
+  ({ body: data } = await call(baseUrl, "/api/fridge", bob));
+  assert.deepEqual(data.fridge, []);
+  assert.ok(data.cupboard.length > 0);
+});
+
+test("ingredients to discover: kinds and the recipes that use them", async (t) => {
+  const { baseUrl, repo } = await startApp(t);
+  repo.write("country-loaf", { ...BREAD, ingredients: ["500 g strong bread flour", "350 g water", "100 g sourdough starter", "10 g salt"] });
+  repo.write("pineapple-pork", { ...CURRY, title: "Pineapple pork", ingredients: ["1 pineapple", "500 g pork shoulder", "2 tbsp peanut butter", "4 slices ham"] });
+  repo.commit("first");
+  await sync(baseUrl);
+  const { body: data } = await call(baseUrl, "/api/ingredients", carol);
+  assert.ok(data.kinds.some((kind) => kind.id === "flower"));
+  assert.ok(data.ingredients.every((entry) => data.kinds.some((kind) => kind.id === entry.kind)));
+  assert.deepEqual(data.ingredients.find((entry) => entry.name === "Strong bread flour").recipes, ["country-loaf"]);
+  assert.deepEqual(data.ingredients.find((entry) => entry.name === "Rose water").recipes, []);
+  const find = (name) => data.ingredients.find((entry) => entry.name === name);
+  // From the start of a word, and whole words: no apple in pineapple, no pea in peanut.
+  assert.deepEqual(find("Pineapple").recipes, ["pineapple-pork"]);
+  assert.deepEqual(find("Apples").recipes, []);
+  assert.deepEqual(find("Peas").recipes, []);
+  assert.deepEqual(find("Peanuts").recipes, ["pineapple-pork"]);
+  assert.deepEqual(find("Pork leg (ham)").recipes, ["pineapple-pork"]);
+  // Cuts of meat name the part of the animal their drawing lights up.
+  assert.equal(find("Pork shoulder").kind, "pork");
+  assert.equal(find("Pork shoulder").cut, "shoulder");
+  assert.deepEqual(find("Pork shoulder").recipes, ["pineapple-pork"]);
+  assert.equal(find("Saffron").cut, null);
+  assert.equal(new Set(data.ingredients.map((entry) => entry.name)).size, data.ingredients.length);
 });
