@@ -1,0 +1,65 @@
+{
+  "title": "Chocolate éclairs",
+  "summary": "Choux pastry filled with vanilla pastry cream and glazed with chocolate.",
+  "course": "pastry",
+  "cuisines": [
+    "french"
+  ],
+  "difficulty": "advanced",
+  "techniques": [
+    "choux",
+    "piping",
+    "custard"
+  ],
+  "diets": [
+    "vegetarian"
+  ],
+  "servings": 12,
+  "servingsLabel": "éclairs",
+  "time": {
+    "prep": 60,
+    "cook": 35,
+    "total": 180
+  },
+  "ingredients": [
+    {
+      "group": "Choux",
+      "items": [
+        "125 ml water",
+        "125 ml milk",
+        "100 g butter",
+        "1 tsp sugar",
+        "1/2 tsp salt",
+        "150 g flour",
+        "4 eggs"
+      ]
+    },
+    {
+      "group": "Pastry cream",
+      "items": [
+        "500 ml milk",
+        "1 vanilla pod, split",
+        "5 egg yolks",
+        "100 g sugar",
+        "45 g cornstarch",
+        "30 g butter"
+      ]
+    },
+    {
+      "group": "Glaze",
+      "items": [
+        "100 g dark chocolate",
+        "100 ml cream"
+      ]
+    }
+  ],
+  "steps": [
+    "Pastry cream: heat the milk with the vanilla. Whisk the yolks, sugar and cornstarch, pour on the hot milk, return to the pan and whisk over medium heat until it boils for 1 minute. Stir in the butter, cover with film touching the surface and chill.",
+    "Choux: bring the water, milk, butter, sugar and salt to a boil. Add the flour at once and stir until the dough leaves the sides, then dry it 1 minute more.",
+    "Cool the dough 5 minutes, then beat in the eggs one at a time until it falls from the spoon in a thick ribbon.",
+    "Pipe 12 cm lengths on a lined tray. Bake at 180 °C (fan) for 30 to 35 minutes without opening the oven, until deep golden. Cool on a rack.",
+    "Pierce each éclair twice underneath and fill with the whisked pastry cream.",
+    "Glaze: pour the hot cream on the chopped chocolate, stir smooth, dip the tops and let set."
+  ],
+  "notes": "Under-baked choux collapse: they should sound hollow when tapped."
+}

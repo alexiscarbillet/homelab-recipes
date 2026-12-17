@@ -1,0 +1,54 @@
+{
+  "title": "Country loaf",
+  "summary": "An open-crumb sourdough loaf baked in a Dutch oven.",
+  "course": "bread",
+  "cuisines": [
+    "french"
+  ],
+  "difficulty": "project",
+  "techniques": [
+    "sourdough",
+    "lamination",
+    "dutch oven"
+  ],
+  "diets": [
+    "vegan"
+  ],
+  "servings": 1,
+  "servingsLabel": "loaf",
+  "time": {
+    "prep": 60,
+    "cook": 45,
+    "total": 1440
+  },
+  "ingredients": [
+    {
+      "group": "Levain",
+      "items": [
+        "30 g active starter",
+        "60 g flour",
+        "60 g water"
+      ]
+    },
+    {
+      "group": "Dough",
+      "items": [
+        "450 g bread flour",
+        "50 g whole wheat flour",
+        "360 g water",
+        "10 g salt"
+      ]
+    }
+  ],
+  "steps": [
+    "The night before, mix the levain and leave it at room temperature until doubled, 8 to 10 hours.",
+    "Mix the flours with 340 g of the water and rest 45 minutes.",
+    "Add the levain, the salt and the rest of the water; squeeze through until smooth.",
+    "Over the next 3 to 4 hours give 4 sets of stretch and folds, 30 minutes apart, then leave until about 50% larger.",
+    "Pre-shape into a round, rest 20 minutes, then shape tightly and place seam up in a floured basket.",
+    "Cover and refrigerate 12 to 16 hours.",
+    "Heat the oven with a Dutch oven inside to 250 °C. Score the loaf, bake 20 minutes covered, then 25 minutes uncovered at 230 °C.",
+    "Cool at least 1 hour before slicing."
+  ],
+  "notes": "The timings depend on the kitchen's warmth: watch the dough, not the clock."
+}

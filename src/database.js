@@ -1,0 +1,152 @@
+import { mkdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+export function defaultDatabasePath() {
+  return process.env.DB_PATH || join(process.cwd(), "data", "recipes.sqlite");
+}
+
+// The two people of the household. PEOPLE in the environment links their certificates to them.
+export const PEOPLE = ["user1", "user2"];
+
+export function createDatabase(dbPath = defaultDatabasePath()) {
+  if (dbPath !== ":memory:") {
+    mkdirSync(dirname(resolve(dbPath)), { recursive: true });
+  }
+  const database = new DatabaseSync(dbPath);
+  database.exec(`
+    PRAGMA foreign_keys = ON;
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA busy_timeout = 5000;
+
+    -- The names shown for user1 and user2, chosen in the app (no real names in the code).
+    CREATE TABLE IF NOT EXISTS people (
+      id TEXT PRIMARY KEY CHECK (id IN ('user1', 'user2')),
+      name TEXT NOT NULL
+    ) STRICT;
+    INSERT OR IGNORE INTO people (id, name) VALUES ('user1', 'User 1'), ('user2', 'User 2');
+
+    -- One recipe. origin 'repo': from the content repository (content.js), kept up to date by
+    -- each sync until somebody changes it here (edited_at), after which the app's copy wins.
+    -- origin 'app': written in the app. retired: gone from the repository; hidden, but its
+    -- ratings, comments and history stay. The lists (cuisines, ingredients, ...) are JSON.
+    CREATE TABLE IF NOT EXISTS recipes (
+      id TEXT PRIMARY KEY,
+      origin TEXT NOT NULL CHECK (origin IN ('repo', 'app')),
+      title TEXT NOT NULL,
+      summary TEXT NOT NULL DEFAULT '',
+      course TEXT NOT NULL,
+      cuisines TEXT NOT NULL DEFAULT '[]',
+      difficulty TEXT NOT NULL,
+      techniques TEXT NOT NULL DEFAULT '[]',
+      diets TEXT NOT NULL DEFAULT '[]',
+      servings INTEGER,
+      servings_label TEXT NOT NULL DEFAULT '',
+      prep_minutes INTEGER,
+      cook_minutes INTEGER,
+      total_minutes INTEGER,
+      ingredients TEXT NOT NULL,
+      steps TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      source_name TEXT NOT NULL DEFAULT '',
+      source_url TEXT NOT NULL DEFAULT '',
+      pairing TEXT NOT NULL DEFAULT '',
+      drink_type TEXT NOT NULL DEFAULT '',
+      alcoholic INTEGER CHECK (alcoholic IS NULL OR alcoholic IN (0, 1)),
+      glass TEXT NOT NULL DEFAULT '',
+      garnish TEXT NOT NULL DEFAULT '',
+      photo TEXT NOT NULL DEFAULT '',
+      search TEXT NOT NULL DEFAULT '',
+      repo_hash TEXT NOT NULL DEFAULT '',
+      created_by TEXT CHECK (created_by IS NULL OR created_by IN ('user1', 'user2')),
+      edited_by TEXT CHECK (edited_by IS NULL OR edited_by IN ('user1', 'user2')),
+      edited_at TEXT,
+      retired INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0, 1)),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    ) STRICT;
+
+    -- Stars from 1 to 5, one per person; both people see both.
+    CREATE TABLE IF NOT EXISTS ratings (
+      recipe_id TEXT NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+      person TEXT NOT NULL CHECK (person IN ('user1', 'user2')),
+      stars INTEGER NOT NULL CHECK (stars BETWEEN 1 AND 5),
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (recipe_id, person)
+    ) STRICT, WITHOUT ROWID;
+
+    -- Favorites and lists are each person's own: nobody else sees them.
+    CREATE TABLE IF NOT EXISTS favorites (
+      recipe_id TEXT NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+      person TEXT NOT NULL CHECK (person IN ('user1', 'user2')),
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (person, recipe_id)
+    ) STRICT, WITHOUT ROWID;
+
+    CREATE TABLE IF NOT EXISTS lists (
+      id TEXT PRIMARY KEY,
+      owner TEXT NOT NULL CHECK (owner IN ('user1', 'user2')),
+      name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 40),
+      created_at TEXT NOT NULL,
+      UNIQUE (owner, name)
+    ) STRICT;
+
+    CREATE TABLE IF NOT EXISTS list_recipes (
+      list_id TEXT NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+      recipe_id TEXT NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+      added_at TEXT NOT NULL,
+      PRIMARY KEY (list_id, recipe_id)
+    ) STRICT, WITHOUT ROWID;
+
+    -- Comments: tweaks, ideas, what went wrong. Both read them; each changes only their own.
+    CREATE TABLE IF NOT EXISTS comments (
+      id TEXT PRIMARY KEY,
+      recipe_id TEXT NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+      author TEXT NOT NULL CHECK (author IN ('user1', 'user2')),
+      body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 2000),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    ) STRICT;
+
+    -- "I made this": the day, who, and an optional note.
+    CREATE TABLE IF NOT EXISTS cooked (
+      id TEXT PRIMARY KEY,
+      recipe_id TEXT NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+      person TEXT NOT NULL CHECK (person IN ('user1', 'user2')),
+      day TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '' CHECK (length(note) <= 500),
+      created_at TEXT NOT NULL
+    ) STRICT;
+
+    -- Each person's tastes (suggest.js): cuisines loved or to discover, techniques to learn, time,
+    -- ingredients to avoid... Both read both (they steer what is added); each changes their own.
+    CREATE TABLE IF NOT EXISTS surveys (
+      person TEXT PRIMARY KEY CHECK (person IN ('user1', 'user2')),
+      answers TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    ) STRICT;
+
+    -- The recipe, drink and ingredient of each day, chosen once (the first visit of the day) so
+    -- a sync during the day does not change them, and recent picks are not repeated.
+    CREATE TABLE IF NOT EXISTS daily_picks (
+      day TEXT PRIMARY KEY,
+      recipe_id TEXT,
+      drink_id TEXT,
+      ingredient TEXT NOT NULL
+    ) STRICT;
+
+    CREATE INDEX IF NOT EXISTS comments_recipe_idx ON comments(recipe_id, created_at);
+    CREATE INDEX IF NOT EXISTS cooked_recipe_idx ON cooked(recipe_id, day);
+    CREATE INDEX IF NOT EXISTS list_recipes_recipe_idx ON list_recipes(recipe_id);
+  `);
+  return database;
+}
+
+export function listPeople(database) {
+  return database.prepare("SELECT id, name FROM people ORDER BY id").all();
+}
+
+export function renamePerson(database, id, name) {
+  database.prepare("UPDATE people SET name = ? WHERE id = ?").run(name, id);
+}

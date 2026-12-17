@@ -1,42 +1,38 @@
-# Homelab addition (upstream uses Renovate, which is not installed on this fork). No
-# github-actions entry: it would edit upstream's workflows and conflict with every upstream merge;
-# bump the pins in homelab-security.yml by hand. `cooldown`: wait 7 days after a release.
-# commit-message: titles "chore(deps): ...", the only dependency scope upstream's PR title check
-# (pull-request-lint.yml) allows; development packages would otherwise get "chore(deps-dev)".
+# Weekly dependency updates. `cooldown` waits 7 days after a release before proposing it: most
+# malicious package versions are found and pulled within days. Majors come as separate PRs.
 version: 2
 updates:
-  - package-ecosystem: uv
+  - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
       day: monday
     cooldown:
       default-days: 7
-    commit-message:
-      prefix: "chore(deps)"
-      prefix-development: "chore(deps)"
     open-pull-requests-limit: 5
     groups:
-      python-minor-and-patch:
+      npm-minor-and-patch:
         update-types: [minor, patch]
-  - package-ecosystem: npm
-    directory: /frontend
-    schedule:
-      interval: weekly
-      day: monday
-    cooldown:
-      default-days: 7
-    commit-message:
-      prefix: "chore(deps)"
-      prefix-development: "chore(deps)"
-    open-pull-requests-limit: 5
-    groups:
-      frontend-minor-and-patch:
-        update-types: [minor, patch]
+  # Base images in the Dockerfile, pinned by digest.
   - package-ecosystem: docker
-    directory: /docker
+    directory: /
     schedule:
       interval: weekly
       day: monday
     cooldown:
       default-days: 7
+    # Node majors are chosen on purpose (even = LTS): Dependabot proposed node 25, end of life.
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+  # GitHub Actions: SHA pins in .github/workflows; one grouped PR a week.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

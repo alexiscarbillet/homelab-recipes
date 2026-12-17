@@ -1,0 +1,38 @@
+{
+  "title": "Buttermilk pancakes",
+  "summary": "Thick, tender pancakes for a slow weekend morning.",
+  "course": "breakfast",
+  "cuisines": [
+    "american"
+  ],
+  "difficulty": "easy",
+  "techniques": [
+    "pan-frying"
+  ],
+  "diets": [
+    "vegetarian"
+  ],
+  "servings": 4,
+  "time": {
+    "prep": 10,
+    "cook": 20
+  },
+  "ingredients": [
+    "250 g flour",
+    "2 tbsp sugar",
+    "2 tsp baking powder",
+    "1/2 tsp baking soda",
+    "1/2 tsp salt",
+    "450 ml buttermilk",
+    "2 eggs",
+    "40 g butter, melted, plus more for the pan"
+  ],
+  "steps": [
+    "Whisk the flour, sugar, baking powder, baking soda and salt in a large bowl.",
+    "In another bowl whisk the buttermilk, eggs and melted butter.",
+    "Pour the wet ingredients into the dry and stir just until no dry flour shows: lumps are fine.",
+    "Heat a buttered pan over medium heat. Pour 1/4 cup of batter per pancake and cook until bubbles break on top, about 2 minutes, then flip and cook 1 minute more."
+  ],
+  "notes": "Rest the batter 5 minutes for even fluffier pancakes. No buttermilk: 450 ml milk with 1 tbsp lemon juice, left 5 minutes.",
+  "pairing": "Coffee or a black tea"
+}

@@ -1,0 +1,38 @@
+{
+  "title": "Negroni",
+  "summary": "Equal parts, bitter and bright: the classic aperitivo.",
+  "course": "drink",
+  "cuisines": [
+    "italian"
+  ],
+  "difficulty": "easy",
+  "techniques": [
+    "stirred"
+  ],
+  "diets": [
+    "vegan"
+  ],
+  "servings": 1,
+  "servingsLabel": "glass",
+  "time": {
+    "prep": 3
+  },
+  "ingredients": [
+    "30 ml gin",
+    "30 ml Campari",
+    "30 ml sweet vermouth",
+    "1 strip orange zest",
+    "ice"
+  ],
+  "steps": [
+    "Stir the gin, Campari and vermouth with ice for 20 seconds.",
+    "Strain over a large ice cube in a rocks glass.",
+    "Squeeze the orange zest over the glass and drop it in."
+  ],
+  "notes": "Swap the gin for sparkling wine for a Sbagliato.",
+  "drink": {
+    "type": "cocktail",
+    "glass": "Rocks glass",
+    "garnish": "Orange zest"
+  }
+}

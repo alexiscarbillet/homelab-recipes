@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f8f4ee" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#1b1712" media="(prefers-color-scheme: dark)">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <!-- use-credentials: without it the browser asks for this file without the lab certificate. -->
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+    <title>Recipes | Homelab</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="site-header">
+        <div class="brand-group">
+          <a class="home-link" href="https://home.lab.internal/" aria-label="Homepage, all apps" title="All apps">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8M5 9.5V20h5v-6h4v6h5V9.5"/></svg>
+          </a>
+          <a class="brand" href="#/" aria-label="Homelab Recipes">
+            <span class="brand-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3v5.5a2.5 2.5 0 0 0 5 0V3M9.5 3v18M17 3c-3 2-3 7.5 0 9.5V21"/></svg></span>
+            <span>homelab <strong>recipes</strong></span>
+          </a>
+        </div>
+        <button class="name-button" id="edit-name" type="button" title="Change your name" hidden></button>
+      </header>
+
+      <nav class="tabs" aria-label="Sections">
+        <a href="#/" id="tab-recipes">Recipes</a>
+        <a href="#/drinks" id="tab-drinks">Drinks</a>
+        <a href="#/for-you" id="tab-for-you">For you</a>
+        <a href="#/pairings" id="tab-pairings">Pairings</a>
+      </nav>
+
+      <main>
+        <p class="page-error" id="page-error" role="alert" hidden></p>
+
+        <!-- Today: the recipe, drink and ingredient of the day (Recipes tab) -->
+        <section class="today" id="today" hidden aria-label="Today"></section>
+
+        <!-- The collection -->
+        <section id="browse" hidden>
+          <div class="intro">
+            <div>
+              <p class="eyebrow" id="browse-count"></p>
+              <h1 id="browse-title">Recipes</h1>
+            </div>
+            <div class="intro-actions">
+              <button class="button" id="manage-lists" type="button">My lists</button>
+              <button class="button button-primary" id="add-recipe" type="button">+ New recipe</button>
+            </div>
+          </div>
+
+          <div class="filters">
+            <label class="search"><span class="sr-only">Search</span>
+              <input id="search" type="search" placeholder="Search a dish, an ingredient, a cuisine…" autocomplete="off">
+            </label>
+            <label>Show <select id="filter-show"></select></label>
+            <label id="course-field">Course <select id="filter-course"></select></label>
+            <label id="type-field" hidden>Kind <select id="filter-type"></select></label>
+            <label id="alcohol-field" hidden>Alcohol <select id="filter-alcohol">
+              <option value="">Any</option>
+              <option value="no">Without</option>
+              <option value="yes">With</option>
+            </select></label>
+            <label>Cuisine <select id="filter-cuisine"></select></label>
+            <label>Level <select id="filter-difficulty"></select></label>
+            <label>Time <select id="filter-time">
+              <option value="">Any</option>
+              <option value="30">30 min or less</option>
+              <option value="60">1 hour or less</option>
+              <option value="120">2 hours or less</option>
+            </select></label>
+            <label>Sort <select id="sort">
+              <option value="title">A to Z</option>
+              <option value="rating">Best rated</option>
+              <option value="new">Newest</option>
+              <option value="quick">Quickest</option>
+              <option value="untried">Never made first</option>
+            </select></label>
+            <button class="text-button" id="clear-filters" type="button">Clear</button>
+          </div>
+
+          <p class="sync-note" id="sync-note" hidden></p>
+          <div class="cards" id="cards"></div>
+        </section>
+
+        <!-- Suggestions -->
+        <section id="for-you" hidden>
+          <div class="intro">
+            <div>
+              <p class="eyebrow">Suggestions</p>
+              <h1>For you</h1>
+            </div>
+            <div class="intro-actions">
+              <label class="inline-select">For <select id="suggest-for"></select></label>
+              <a class="button" href="#/survey" id="survey-link">My tastes</a>
+            </div>
+          </div>
+          <p class="survey-nudge" id="survey-nudge" hidden></p>
+          <div id="suggestions"></div>
+        </section>
+
+        <!-- The survey -->
+        <section id="survey" hidden>
+          <form id="survey-form" class="editor survey" autocomplete="off">
+            <p class="eyebrow">Suggestions</p>
+            <h1>My tastes</h1>
+            <p class="muted">Your answers shape the suggestions, and which recipes get added next. You both see both surveys; each answers their own.</p>
+            <fieldset>
+              <legend>Cuisines</legend>
+              <p class="hint">Love: suggested often. To discover: suggested as something new. Not for me: rarely suggested.</p>
+              <div class="cuisine-grid" id="s-cuisines"></div>
+              <label class="add-cuisine">Another cuisine <input id="s-new-cuisine" maxlength="40" placeholder="e.g. uzbek" list="known-cuisines"></label>
+            </fieldset>
+            <fieldset>
+              <legend>Courses you want more of</legend>
+              <div class="checks" id="s-courses"></div>
+            </fieldset>
+            <fieldset>
+              <legend>Techniques you would like to learn</legend>
+              <div class="checks" id="s-techniques"></div>
+            </fieldset>
+            <div class="field-row three">
+              <label>In the kitchen <select id="s-challenge">
+                <option value="comfort">Keep it easy</option>
+                <option value="balanced">A bit of everything</option>
+                <option value="challenge">Challenge me</option>
+              </select></label>
+              <label>On a weeknight <select id="s-time">
+                <option value="">No limit</option>
+                <option value="20">20 minutes</option>
+                <option value="30">30 minutes</option>
+                <option value="45">45 minutes</option>
+                <option value="60">1 hour</option>
+                <option value="90">1 h 30</option>
+              </select></label>
+              <label>Spice <select id="s-spice">
+                <option value="">No preference</option>
+                <option value="mild">Mild</option>
+                <option value="medium">Medium</option>
+                <option value="hot">Hot</option>
+              </select></label>
+            </div>
+            <fieldset>
+              <legend>Diets you prefer</legend>
+              <div class="checks" id="s-diets"></div>
+            </fieldset>
+            <label>Ingredients to avoid <small>(commas; recipes with them are never suggested)</small>
+              <input id="s-avoid" maxlength="600" placeholder="coriander, liver">
+            </label>
+            <fieldset>
+              <legend>Drinks</legend>
+              <div class="field-row">
+                <label>Alcohol <select id="s-alcohol">
+                  <option value="yes">Yes</option>
+                  <option value="sometimes">Sometimes</option>
+                  <option value="no">No</option>
+                </select></label>
+              </div>
+              <div class="checks" id="s-drinks"></div>
+            </fieldset>
+            <label>Dishes you dream of making, or anything else <small>(optional)</small>
+              <textarea id="s-wishes" rows="3" maxlength="1000" placeholder="Croissants from scratch, a real ramen, Peruvian ceviche…"></textarea>
+            </label>
+            <p class="form-error" id="survey-error" role="alert"></p>
+            <div class="form-actions">
+              <a class="button" href="#/for-you">Cancel</a>
+              <button class="button button-primary" type="submit">Save</button>
+            </div>
+            <section class="other-survey" id="other-survey" hidden></section>
+          </form>
+        </section>
+
+        <!-- The pairing guide -->
+        <section id="pairings" class="guide" hidden>
+          <p class="eyebrow">Guide</p>
+          <h1>What to drink with it</h1>
+          <p class="lead">A few principles go a long way. Every recipe without a pairing of its own shows a suggestion based on them, with or without alcohol.</p>
+          <div class="principles">
+            <article><h2>Match the weight</h2><p>Light dishes with light wines, rich dishes with fuller ones: a delicate fish disappears under a big red, and a braise flattens a thin white.</p></article>
+            <article><h2>Acid loves acid</h2><p>Tomato, vinaigrette or lemon make a soft wine taste flat. Pick one with bright acidity: Sauvignon Blanc, Barbera, Chianti.</p></article>
+            <article><h2>Tannin wants fat and protein</h2><p>The grip of a young red softens with steak or lamb, but tastes metallic with fish and harsh with spice.</p></article>
+            <article><h2>Heat wants sweetness</h2><p>Chili makes alcohol burn. Off-dry, low-alcohol whites (Riesling, Gewürztraminer), a lager or a lassi calm it.</p></article>
+            <article><h2>Dessert wine must be sweeter</h2><p>A wine less sweet than the dessert tastes sour. With chocolate, a fortified wine; with fruit, a light Moscato.</p></article>
+            <article><h2>What grows together goes together</h2><p>A regional dish with a wine of the same region is rarely wrong: a Provençal stew with a rosé, cassoulet with a Cahors.</p></article>
+          </div>
+          <h2>By dish</h2>
+          <div class="table-wrap">
+            <table class="pairing-table">
+              <thead><tr><th scope="col">The dish</th><th scope="col">Wine</th><th scope="col">Without alcohol</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Oysters, mussels, shellfish</th><td>Muscadet, Albariño, Chablis</td><td>Sparkling water with lemon, sencha</td></tr>
+                <tr><th scope="row">White fish</th><td>Sauvignon Blanc, Picpoul, Vermentino</td><td>Cold green tea</td></tr>
+                <tr><th scope="row">Salmon, tuna</th><td>Dry rosé, light Pinot Noir</td><td>Hibiscus iced tea</td></tr>
+                <tr><th scope="row">Roast chicken</th><td>Chardonnay, Gamay</td><td>Lemon and thyme iced tea</td></tr>
+                <tr><th scope="row">Creamy, cheesy dishes</th><td>Oaked Chardonnay</td><td>Darjeeling, sparkling apple juice</td></tr>
+                <tr><th scope="row">Mushrooms, duck, pork</th><td>Pinot Noir, Beaujolais cru</td><td>Roasted oolong, hojicha</td></tr>
+                <tr><th scope="row">Tomato pasta, pizza</th><td>Chianti, Barbera, Montepulciano</td><td>Blood-orange soda</td></tr>
+                <tr><th scope="row">Beef, lamb</th><td>Syrah, Cabernet Sauvignon, Malbec</td><td>Lapsang souchong, tart cherry spritz</td></tr>
+                <tr><th scope="row">Spicy Thai, Indian, Sichuan</th><td>Off-dry Riesling, Gewürztraminer, lager</td><td>Mango lassi, ginger beer, jasmine tea</td></tr>
+                <tr><th scope="row">Fried food, salty starters</th><td>Champagne, crémant, cava</td><td>Kombucha, sparkling lemonade</td></tr>
+                <tr><th scope="row">Goat cheese, green vegetables</th><td>Sancerre, Grüner Veltliner</td><td>Cucumber and mint water</td></tr>
+                <tr><th scope="row">Fruit desserts</th><td>Moscato d'Asti, late-harvest Riesling</td><td>Sparkling elderflower</td></tr>
+                <tr><th scope="row">Chocolate, caramel</th><td>Banyuls, Maury, tawny port</td><td>Espresso, cold brew</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <h2>Tea and coffee, briefly</h2>
+          <div class="table-wrap">
+            <table class="pairing-table">
+              <thead><tr><th scope="col">Drink</th><th scope="col">Water</th><th scope="col">Time</th><th scope="col">Per cup</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Green tea</th><td>75–80&nbsp;°C</td><td>2–3&nbsp;min</td><td>2 g</td></tr>
+                <tr><th scope="row">White tea</th><td>80–85&nbsp;°C</td><td>3–5&nbsp;min</td><td>2–3 g</td></tr>
+                <tr><th scope="row">Oolong</th><td>85–95&nbsp;°C</td><td>3–5&nbsp;min</td><td>3 g</td></tr>
+                <tr><th scope="row">Black tea</th><td>95–100&nbsp;°C</td><td>3–5&nbsp;min</td><td>2–3 g</td></tr>
+                <tr><th scope="row">Herbal, rooibos</th><td>100&nbsp;°C</td><td>5–7&nbsp;min</td><td>2–3 g</td></tr>
+                <tr><th scope="row">Filter coffee</th><td>92–96&nbsp;°C</td><td>3–4&nbsp;min</td><td>15 g for 250 ml</td></tr>
+                <tr><th scope="row">French press</th><td>93–96&nbsp;°C</td><td>4&nbsp;min</td><td>15 g for 250 ml, coarse</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- One recipe -->
+        <article id="recipe" class="recipe" hidden></article>
+
+        <!-- New or changed recipe -->
+        <section id="editor" hidden>
+          <form id="recipe-form" class="editor" autocomplete="off">
+            <h1 id="editor-heading">New recipe</h1>
+            <label>Title <input id="f-title" maxlength="120" required></label>
+            <label>In one sentence <small>(optional)</small> <input id="f-summary" maxlength="400"></label>
+            <div class="field-row three">
+              <label>Course <select id="f-course"></select></label>
+              <label>Level <select id="f-difficulty"></select></label>
+              <label>Servings <input id="f-servings" type="number" min="1" max="200" inputmode="numeric"></label>
+            </div>
+            <div class="field-row three">
+              <label>Preparation <small>(min)</small> <input id="f-prep" type="number" min="0" max="10080" inputmode="numeric"></label>
+              <label>Cooking <small>(min)</small> <input id="f-cook" type="number" min="0" max="10080" inputmode="numeric"></label>
+              <label>Total <small>(min, with resting)</small> <input id="f-total" type="number" min="0" max="10080" inputmode="numeric"></label>
+            </div>
+            <div class="field-row three">
+              <label>Cuisines <small>(commas)</small> <input id="f-cuisines" maxlength="200" placeholder="french, lebanese" list="known-cuisines"></label>
+              <label>Techniques <small>(commas)</small> <input id="f-techniques" maxlength="300" placeholder="sourdough, braising"></label>
+              <label>Diets <small>(commas)</small> <input id="f-diets" maxlength="200" placeholder="vegetarian"></label>
+            </div>
+            <label>Ingredients <small>one per line, "200 g flour, sifted"; a line "# Filling" starts a group</small>
+              <textarea id="f-ingredients" rows="10" required></textarea>
+            </label>
+            <label>Steps <small>one per paragraph (an empty line between steps); "# Dough" starts a group</small>
+              <textarea id="f-steps" rows="12" required></textarea>
+            </label>
+            <label>Notes <small>(optional)</small> <textarea id="f-notes" rows="3" maxlength="4000"></textarea></label>
+            <div class="field-row four" id="drink-fields" hidden>
+              <label>Kind <select id="f-drink-type"></select></label>
+              <label>Alcohol <select id="f-alcoholic">
+                <option value="">From the kind</option>
+                <option value="yes">With</option>
+                <option value="no">Without</option>
+              </select></label>
+              <label>Glass <small>(optional)</small> <input id="f-glass" maxlength="40" placeholder="Coupe"></label>
+              <label>Garnish <small>(optional)</small> <input id="f-garnish" maxlength="80" placeholder="Orange zest"></label>
+            </div>
+            <label>Drink with it <small>(optional)</small> <input id="f-pairing" maxlength="200" placeholder="A light red: Pinot Noir, Gamay"></label>
+            <div class="field-row">
+              <label>Source name <small>(optional)</small> <input id="f-source-name" maxlength="80"></label>
+              <label>Source link <small>(optional)</small> <input id="f-source-url" type="url" maxlength="500" placeholder="https://…"></label>
+            </div>
+            <p class="form-error" id="editor-error" role="alert"></p>
+            <div class="form-actions">
+              <button class="button" id="editor-cancel" type="button">Cancel</button>
+              <button class="button button-primary" id="editor-submit" type="submit">Save</button>
+            </div>
+          </form>
+        </section>
+      </main>
+
+      <footer class="site-footer">Ratings and comments are shared; favorites and lists are your own.</footer>
+    </div>
+
+    <!-- Cooking mode: one step at a time, the screen kept on. -->
+    <div class="cook" id="cook" hidden role="dialog" aria-modal="true" aria-labelledby="cook-title">
+      <div class="cook-top">
+        <h2 id="cook-title"></h2>
+        <button class="button" id="cook-ingredients-toggle" type="button">Ingredients</button>
+        <button class="button" id="cook-close" type="button">Close</button>
+      </div>
+      <div class="cook-ingredients" id="cook-ingredients" hidden></div>
+      <p class="cook-group" id="cook-group"></p>
+      <p class="cook-step" id="cook-step" aria-live="polite"></p>
+      <div class="cook-bottom">
+        <button class="button" id="cook-prev" type="button">← Back</button>
+        <span id="cook-count"></span>
+        <button class="button button-primary" id="cook-next" type="button">Next →</button>
+      </div>
+    </div>
+
+    <dialog class="dialog" id="names" aria-labelledby="names-heading">
+      <form id="names-form" autocomplete="off">
+        <h2 id="names-heading">Your name</h2>
+        <label><span class="sr-only">Name</span><input id="name" maxlength="40" required></label>
+        <p class="form-error" id="name-error" role="alert"></p>
+        <div class="form-actions">
+          <button class="button" id="names-cancel" type="button">Cancel</button>
+          <button class="button button-primary" type="submit">Save</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog class="dialog" id="lists-dialog" aria-labelledby="lists-heading">
+      <div class="dialog-body">
+        <h2 id="lists-heading">My lists</h2>
+        <p class="dialog-note" id="lists-note"></p>
+        <div class="list-choices" id="list-choices"></div>
+        <form id="new-list-form" class="inline-form" autocomplete="off">
+          <label><span class="sr-only">New list</span><input id="new-list" maxlength="40" placeholder="New list, e.g. Sunday baking"></label>
+          <button class="button" type="submit">Add</button>
+        </form>
+        <p class="form-error" id="lists-error" role="alert"></p>
+        <div class="form-actions">
+          <button class="button button-primary" id="lists-close" type="button">Done</button>
+        </div>
+      </div>
+    </dialog>
+
+    <datalist id="known-cuisines"></datalist>
+  </body>
+</html>

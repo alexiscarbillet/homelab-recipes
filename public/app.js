@@ -1,0 +1,1266 @@
+const $ = (id) => document.getElementById(id);
+
+const COURSE_LABELS = {
+  breakfast: "Breakfast", starter: "Starter", soup: "Soup", salad: "Salad", main: "Main", side: "Side",
+  basics: "Basics", bread: "Bread", pastry: "Pastry", dessert: "Dessert", drink: "Drink"
+};
+const DIFFICULTY_LABELS = { easy: "Easy", intermediate: "Intermediate", advanced: "Advanced", project: "Project" };
+const DIFFICULTY_HINTS = {
+  easy: "Easy", intermediate: "Some practice helps", advanced: "A challenge", project: "A project: long, or over several days"
+};
+const DRINK_LABELS = {
+  cocktail: "Cocktail", mocktail: "Mocktail", spirit: "Spirit", wine: "Wine", beer: "Beer", cider: "Cider",
+  tea: "Tea", coffee: "Coffee", chocolate: "Hot chocolate", smoothie: "Smoothie", juice: "Juice", other: "Other"
+};
+const WEIGHTS = new Set(["g", "kg", "mg", "ml", "cl", "dl", "l", "oz", "lb"]);
+
+let me = null;
+let people = [];
+let recipes = [];
+let lists = [];
+let sync = null;
+let current = null;        // the recipe shown
+let scale = 1;             // servings multiplier on the recipe page
+let mode = "recipes";      // the list shown: "recipes" (food) or "drinks"
+let todayData = null;      // the recipe, drink and ingredient of the day
+let suggestFor = null;     // whose suggestions: user1, user2 or both
+const done = new Set();    // ingredients ticked on the recipe page
+const filters = { search: "", show: "all", course: "", type: "", alcohol: "", cuisine: "", difficulty: "", time: "", sort: "title" };
+
+// ---------------------------------------------------------------- helpers
+
+function make(tag, className = "", text = "") {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== "") node.textContent = text;
+  return node;
+}
+
+function button(label, className, handler, attributes = {}) {
+  const node = make("button", className, label);
+  node.type = "button";
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  node.addEventListener("click", handler);
+  return node;
+}
+
+function option(value, label, selected = false) {
+  const node = make("option", "", label);
+  node.value = value;
+  node.selected = selected;
+  return node;
+}
+
+async function request(path, { method = "GET", body } = {}) {
+  const response = await fetch(path, {
+    method,
+    credentials: "same-origin",
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = response.headers.get("content-type")?.includes("application/json") ? await response.json() : null;
+  if (!response.ok) throw new Error(data?.error ?? `Request failed (${response.status}).`);
+  return data;
+}
+
+function showMessage(node, message) {
+  node.textContent = message;
+  node.hidden = !message;
+}
+
+const pageError = (error) => showMessage($("page-error"), error ? error.message ?? String(error) : "");
+const nameOf = (person) => people.find(({ id }) => id === person)?.name ?? person;
+const tagLabel = (tag) => tag.charAt(0).toUpperCase() + tag.slice(1).replace(/-/g, " ");
+const canWrite = () => Boolean(me?.person);
+
+function today() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+const formatDay = (day) => new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
+  .format(new Date(`${day}T12:00:00Z`));
+
+function duration(minutes) {
+  if (minutes === null || minutes === undefined) return "";
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes >= 1440) {
+    const days = Math.round(minutes / 144) / 10;
+    return `${days} day${days === 1 ? "" : "s"}`;
+  }
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours} h ${rest}` : `${hours} h`;
+}
+
+// The time a recipe takes: its total, or preparation plus cooking.
+const timeOf = (recipe) => recipe.totalMinutes ?? ((recipe.prepMinutes ?? 0) + (recipe.cookMinutes ?? 0) || null);
+
+function average(ratings) {
+  const values = Object.values(ratings).filter((value) => value !== null);
+  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+}
+
+// Quantities after scaling: whole grams and millilitres, quarters and thirds for spoons and cups.
+function formatQty(qty, unit) {
+  if (WEIGHTS.has(unit)) {
+    if (qty >= 100) return String(Math.round(qty / 5) * 5);
+    if (qty >= 10) return String(Math.round(qty));
+    return String(Math.round(qty * 10) / 10);
+  }
+  let whole = Math.floor(qty + 1e-9);
+  const fraction = qty - whole;
+  const marks = [[0, ""], [0.25, "¼"], [1 / 3, "⅓"], [0.5, "½"], [2 / 3, "⅔"], [0.75, "¾"], [1, ""]];
+  let [value, mark] = marks.reduce((best, entry) => Math.abs(entry[0] - fraction) < Math.abs(best[0] - fraction) ? entry : best);
+  if (value === 1) whole += 1;
+  if (whole === 0 && !mark) return String(Math.round(qty * 100) / 100);
+  return whole ? `${whole}${mark ? ` ${mark}` : ""}` : mark;
+}
+
+function ingredientText(item, factor = 1) {
+  let amount = "";
+  if (item.qty !== null) {
+    amount = formatQty(item.qty * factor, item.unit);
+    if (item.qtyMax) amount += `–${formatQty(item.qtyMax * factor, item.unit)}`;
+  }
+  return [amount, item.unit, item.item].filter(Boolean).join(" ");
+}
+
+function stars(value) {
+  const node = make("span", "stars");
+  const full = Math.round(value ?? 0);
+  node.textContent = "★".repeat(full) + "☆".repeat(5 - full);
+  node.setAttribute("aria-label", value === null ? "Not rated" : `${Math.round(value * 10) / 10} out of 5`);
+  return node;
+}
+
+// ---------------------------------------------------------------- routing
+
+const VIEWS = ["browse", "recipe", "editor", "for-you", "survey", "pairings"];
+
+function show(view, tab = null) {
+  for (const id of VIEWS) $(id).hidden = id !== view;
+  $("today").hidden = !(view === "browse" && mode === "recipes" && todayData?.recipe);
+  for (const name of ["recipes", "drinks", "for-you", "pairings"]) {
+    const link = $(`tab-${name}`);
+    if (name === tab) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
+  }
+  window.scrollTo(0, 0);
+}
+
+function browse(nextMode) {
+  if (mode !== nextMode) {
+    mode = nextMode;
+    Object.assign(filters, { course: "", type: "", alcohol: "", cuisine: "", difficulty: "" });
+  }
+  show("browse", nextMode);
+  renderBrowse();
+  if (nextMode === "recipes") loadToday();
+}
+
+async function route() {
+  pageError(null);
+  closeCook();
+  const hash = location.hash.replace(/^#/, "") || "/";
+  let match;
+  if (hash === "/" || hash === "") return browse("recipes");
+  if (hash === "/drinks") return browse("drinks");
+  if (hash === "/for-you") {
+    show("for-you", "for-you");
+    return renderSuggestions();
+  }
+  if (hash === "/survey") {
+    if (!canWrite()) return go("/for-you");
+    show("survey", "for-you");
+    return openSurvey();
+  }
+  if (hash === "/pairings") return show("pairings", "pairings");
+  if (hash === "/new") {
+    if (!canWrite()) return go("/");
+    show("editor", mode);
+    openEditor(null);
+    if (mode === "drinks") {
+      $("f-course").value = "drink";
+      toggleDrinkFields();
+    }
+    return;
+  }
+  if ((match = hash.match(/^\/r\/([^/]+)(\/edit|\/cook)?$/))) {
+    const id = decodeURIComponent(match[1]);
+    try {
+      if (!current || current.id !== id) {
+        current = (await request(`/api/recipes/${encodeURIComponent(id)}`)).recipe;
+        scale = 1;
+        done.clear();
+      }
+    } catch (error) {
+      browse("recipes");
+      return pageError(error);
+    }
+    if (match[2] === "/edit") {
+      show("editor", current.course === "drink" ? "drinks" : "recipes");
+      return openEditor(current);
+    }
+    show("recipe", current.course === "drink" ? "drinks" : "recipes");
+    renderRecipe();
+    if (match[2] === "/cook") openCook();
+    return;
+  }
+  go("/");
+}
+
+const go = (path) => { location.hash = `#${path}`; };
+window.addEventListener("hashchange", route);
+
+// ---------------------------------------------------------------- the collection
+
+function fillSelect(select, entries, value) {
+  select.replaceChildren(...entries.map(([key, label]) => option(key, label, key === value)));
+}
+
+// The recipes of the current tab: food, or drinks.
+const inMode = (recipe) => (recipe.course === "drink") === (mode === "drinks");
+
+function renderFilters() {
+  const shown = recipes.filter(inMode);
+  const cuisines = [...new Set(shown.flatMap((recipe) => recipe.cuisines))].sort();
+  const courses = Object.keys(COURSE_LABELS).filter((course) => course !== "drink" && shown.some((recipe) => recipe.course === course));
+  const types = Object.keys(DRINK_LABELS).filter((type) => shown.some((recipe) => recipe.drinkType === type));
+  fillSelect($("filter-type"), [["", "All"], ...types.map((type) => [type, DRINK_LABELS[type]])], filters.type);
+  $("filter-alcohol").value = filters.alcohol;
+  $("course-field").hidden = mode === "drinks";
+  $("type-field").hidden = mode !== "drinks";
+  $("alcohol-field").hidden = mode !== "drinks";
+  fillSelect($("filter-show"), [
+    ["all", "All recipes"], ["favorites", "My favorites"],
+    ...lists.map((list) => [`list:${list.id}`, `${list.name} (${list.count})`])
+  ], filters.show);
+  fillSelect($("filter-course"), [["", "All"], ...courses.map((course) => [course, COURSE_LABELS[course]])], filters.course);
+  fillSelect($("filter-cuisine"), [["", "All"], ...cuisines.map((cuisine) => [cuisine, tagLabel(cuisine)])], filters.cuisine);
+  fillSelect($("filter-difficulty"), [["", "All"], ...Object.entries(DIFFICULTY_LABELS)], filters.difficulty);
+  $("filter-time").value = filters.time;
+  $("sort").value = filters.sort;
+  $("search").value = filters.search;
+  $("known-cuisines").replaceChildren(...[...new Set(recipes.flatMap((recipe) => recipe.cuisines))].sort().map((cuisine) => option(cuisine, "")));
+  $("filter-show").parentElement.hidden = !canWrite();
+}
+
+function matches(recipe) {
+  if (!inMode(recipe)) return false;
+  if (mode === "drinks" && filters.type && recipe.drinkType !== filters.type) return false;
+  if (mode === "drinks" && filters.alcohol && recipe.alcoholic !== (filters.alcohol === "yes")) return false;
+  if (filters.show === "favorites" && !recipe.favorite) return false;
+  if (filters.show.startsWith("list:") && !recipe.lists.includes(filters.show.slice(5))) return false;
+  if (filters.course && recipe.course !== filters.course) return false;
+  if (filters.cuisine && !recipe.cuisines.includes(filters.cuisine)) return false;
+  if (filters.difficulty && recipe.difficulty !== filters.difficulty) return false;
+  if (filters.time && !(timeOf(recipe) !== null && timeOf(recipe) <= Number(filters.time))) return false;
+  if (filters.search) {
+    const words = filters.search.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.every((word) => recipe.search.includes(word))) return false;
+  }
+  return true;
+}
+
+const SORTS = {
+  title: (a, b) => a.title.localeCompare(b.title),
+  rating: (a, b) => (average(b.ratings) ?? -1) - (average(a.ratings) ?? -1) || a.title.localeCompare(b.title),
+  new: (a, b) => b.createdAt.localeCompare(a.createdAt),
+  quick: (a, b) => (timeOf(a) ?? 1e9) - (timeOf(b) ?? 1e9) || a.title.localeCompare(b.title),
+  untried: (a, b) => a.cooked.times - b.cooked.times || a.title.localeCompare(b.title)
+};
+
+function card(recipe) {
+  const link = make("a", "card");
+  link.href = `#/r/${encodeURIComponent(recipe.id)}`;
+  const picture = make("div", `card-photo course-${recipe.course}`);
+  if (recipe.photo) {
+    const image = make("img");
+    image.src = recipe.photo;
+    image.alt = "";
+    image.loading = "lazy";
+    picture.append(image);
+  } else {
+    picture.append(make("span", "card-initial", recipe.title.charAt(0)));
+  }
+  if (recipe.favorite) picture.append(make("span", "card-heart", "♥"));
+  link.append(picture);
+  const body = make("div", "card-body");
+  body.append(make("p", "card-meta", [recipe.course === "drink" ? DRINK_LABELS[recipe.drinkType] ?? "Drink" : COURSE_LABELS[recipe.course],
+    ...recipe.cuisines.slice(0, 2).map(tagLabel)].join(" · ")));
+  body.append(make("h3", "", recipe.title));
+  const facts = make("p", "card-facts");
+  const time = timeOf(recipe);
+  if (time) facts.append(make("span", "", `⏱ ${duration(time)}`));
+  if (recipe.course === "drink") {
+    if (recipe.alcoholic === false) facts.append(make("span", "level level-easy", "No alcohol"));
+  } else {
+    facts.append(make("span", `level level-${recipe.difficulty}`, DIFFICULTY_LABELS[recipe.difficulty]));
+  }
+  const rated = average(recipe.ratings);
+  if (rated !== null) facts.append(stars(rated));
+  if (recipe.cooked.times) facts.append(make("span", "", `Made ${recipe.cooked.times}×`));
+  body.append(facts);
+  link.append(body);
+  return link;
+}
+
+function renderSyncNote() {
+  const note = $("sync-note");
+  if (!sync || (!sync.failing && !(sync.invalid?.length) && recipes.length)) {
+    note.hidden = true;
+    return;
+  }
+  const parts = [];
+  if (!recipes.length) parts.push("No recipes yet: they arrive from the content repository at the next sync.");
+  if (sync.failing) parts.push(`The last sync failed${sync.error ? `: ${sync.error}` : "."}`);
+  if (sync.invalid?.length) parts.push(`${sync.invalid.length} recipe file(s) skipped: ${sync.invalid.map((entry) => `${entry.id} (${entry.error})`).join("; ")}`);
+  note.replaceChildren(make("span", "", parts.join(" ")));
+  if (me.role === "admin") note.append(" ", button("Sync now", "text-button", syncNow));
+  note.hidden = false;
+}
+
+async function syncNow() {
+  try {
+    ({ sync } = await request("/api/sync", { method: "POST" }));
+    await loadRecipes();
+    renderBrowse();
+  } catch (error) {
+    pageError(error);
+  }
+}
+
+function renderBrowse() {
+  renderFilters();
+  renderSyncNote();
+  const all = recipes.filter(inMode);
+  const shown = all.filter(matches).sort(SORTS[filters.sort]);
+  const noun = mode === "drinks" ? "drink" : "recipe";
+  $("browse-title").textContent = mode === "drinks" ? "Drinks" : "Recipes";
+  $("search").placeholder = mode === "drinks" ? "Search a drink, a spirit, a tea…" : "Search a dish, an ingredient, a cuisine…";
+  $("browse-count").textContent = shown.length === all.length
+    ? `${all.length} ${noun}${all.length === 1 ? "" : "s"}`
+    : `${shown.length} of ${all.length}`;
+  $("add-recipe").hidden = !canWrite();
+  $("manage-lists").hidden = !canWrite();
+  const empty = filters.show !== "all" && !shown.length
+    ? "Nothing here yet: open a recipe and use ♡ or Lists."
+    : "No recipe matches. Try fewer filters.";
+  $("cards").replaceChildren(...(shown.length ? shown.map(card) : all.length ? [make("p", "empty", empty)]
+    : mode === "drinks" && recipes.length ? [make("p", "empty", "No drinks yet.")] : []));
+}
+
+async function loadRecipes() {
+  const data = await request("/api/recipes");
+  recipes = data.recipes;
+  lists = data.lists;
+  sync = data.sync;
+}
+
+for (const [id, key] of [["filter-show", "show"], ["filter-course", "course"], ["filter-type", "type"], ["filter-alcohol", "alcohol"], ["filter-cuisine", "cuisine"], ["filter-difficulty", "difficulty"], ["filter-time", "time"], ["sort", "sort"]]) {
+  $(id).addEventListener("change", () => {
+    filters[key] = $(id).value;
+    renderBrowse();
+  });
+}
+$("search").addEventListener("input", () => {
+  filters.search = $("search").value.trim();
+  renderBrowse();
+});
+$("clear-filters").addEventListener("click", () => {
+  Object.assign(filters, { search: "", show: "all", course: "", type: "", alcohol: "", cuisine: "", difficulty: "", time: "" });
+  renderBrowse();
+});
+$("add-recipe").addEventListener("click", () => go("/new"));
+
+// ---------------------------------------------------------------- one recipe
+
+// Keeps the list page in step with a change made on the recipe page.
+function updateSummary(changes) {
+  recipes = recipes.map((recipe) => recipe.id === current.id ? { ...recipe, ...changes } : recipe);
+}
+
+function setCurrent(recipe) {
+  current = recipe;
+  updateSummary({ ratings: recipe.ratings, favorite: recipe.favorite, lists: recipe.lists,
+    cooked: { times: recipe.cooked.length, last: recipe.cooked[0]?.day ?? null } });
+  renderRecipe();
+}
+
+function ratingRow() {
+  const row = make("div", "rating-row");
+  if (canWrite()) {
+    const mine = current.ratings[me.person];
+    const group = make("div", "rate");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", "Your rating");
+    group.append(make("span", "rate-label", "Your rating"));
+    for (let value = 1; value <= 5; value += 1) {
+      group.append(button(mine !== null && value <= mine ? "★" : "☆", "star", () => rate(mine === value ? null : value),
+        { "aria-label": `${value} star${value === 1 ? "" : "s"}`, "aria-pressed": String(mine === value) }));
+    }
+    row.append(group);
+  }
+  for (const person of ["user1", "user2"]) {
+    if (person === me.person) continue;
+    const value = current.ratings[person];
+    const entry = make("span", "other-rating", `${nameOf(person)}: `);
+    entry.append(value === null ? make("span", "muted", "not rated") : stars(value));
+    row.append(entry);
+  }
+  return row;
+}
+
+function actionsRow() {
+  const row = make("div", "recipe-actions");
+  if (canWrite()) {
+    row.append(button(current.favorite ? "♥ Favorite" : "♡ Favorite", `button${current.favorite ? " button-on" : ""}`, toggleFavorite,
+      { "aria-pressed": String(current.favorite) }));
+    const inLists = lists.filter((list) => current.lists.includes(list.id)).map((list) => list.name);
+    row.append(button(inLists.length ? `Lists: ${inLists.join(", ")}` : "Add to a list", "button", () => openLists(current)));
+  }
+  row.append(button("Cook", "button button-primary", () => go(`/r/${encodeURIComponent(current.id)}/cook`)));
+  if (canWrite()) row.append(button("Edit", "text-button", () => go(`/r/${encodeURIComponent(current.id)}/edit`)));
+  if (canWrite() && current.origin === "repo" && current.editedAt) {
+    row.append(button("Undo our changes", "text-button", resetRecipe));
+  }
+  if (canWrite() && current.origin === "app") row.append(button("Delete", "text-button text-button-danger", deleteRecipe));
+  return row;
+}
+
+function ingredientsBlock() {
+  const block = make("section", "ingredients");
+  const head = make("div", "section-head");
+  head.append(make("h2", "", "Ingredients"));
+  if (current.servings) {
+    const servings = Math.max(1, Math.round(current.servings * scale));
+    const scaler = make("div", "scaler");
+    scaler.append(
+      button("−", "button button-small", () => setServings(servings - 1), { "aria-label": "Fewer servings" }),
+      make("span", "", `${servings} ${current.servingsLabel || (servings === 1 ? "serving" : "servings")}`),
+      button("+", "button button-small", () => setServings(servings + 1), { "aria-label": "More servings" })
+    );
+    head.append(scaler);
+  }
+  block.append(head);
+  current.ingredients.forEach((group, groupIndex) => {
+    if (group.group) block.append(make("h3", "group-title", group.group));
+    const list = make("ul", "ingredient-list");
+    group.items.forEach((item, index) => {
+      const key = `${groupIndex}.${index}`;
+      const line = make("li", done.has(key) ? "done" : "");
+      const label = make("label");
+      const box = make("input");
+      box.type = "checkbox";
+      box.checked = done.has(key);
+      box.addEventListener("change", () => {
+        if (box.checked) done.add(key); else done.delete(key);
+        line.className = box.checked ? "done" : "";
+      });
+      const text = make("span", "", ingredientText(item, scale));
+      if (item.note) text.append(make("span", "muted", `, ${item.note}`));
+      label.append(box, text);
+      line.append(label);
+      list.append(line);
+    });
+    block.append(list);
+  });
+  return block;
+}
+
+function stepsBlock() {
+  const block = make("section", "steps");
+  block.append(make("h2", "", "Steps"));
+  let number = 0;
+  for (const group of current.steps) {
+    if (group.group) block.append(make("h3", "group-title", group.group));
+    const list = make("ol", "step-list");
+    list.start = number + 1;
+    for (const step of group.items) {
+      number += 1;
+      list.append(make("li", "", step));
+    }
+    block.append(list);
+  }
+  return block;
+}
+
+function cookedBlock() {
+  const block = make("section", "side-block");
+  block.append(make("h2", "", "Made it"));
+  if (!current.cooked.length) block.append(make("p", "muted", "Not made yet."));
+  const list = make("ul", "log");
+  for (const entry of current.cooked) {
+    const line = make("li");
+    line.append(make("strong", "", `${formatDay(entry.day)} · ${nameOf(entry.person)}`));
+    if (entry.note) line.append(make("p", "", entry.note));
+    if (entry.person === me.person) line.append(button("Remove", "text-button", () => removeCooked(entry)));
+    list.append(line);
+  }
+  block.append(list);
+  if (canWrite()) {
+    const form = make("form", "stack-form");
+    const day = make("input");
+    day.type = "date";
+    day.value = today();
+    day.required = true;
+    day.setAttribute("aria-label", "Day");
+    const note = make("textarea");
+    note.rows = 2;
+    note.maxLength = 500;
+    note.placeholder = "How it went, what you changed (optional)";
+    const submit = make("button", "button", "I made it");
+    submit.type = "submit";
+    form.append(day, note, submit);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      try {
+        setCurrent((await request(`/api/recipes/${encodeURIComponent(current.id)}/cooked`, { method: "POST", body: { day: day.value, note: note.value } })).recipe);
+      } catch (error) {
+        pageError(error);
+      }
+    });
+    block.append(form);
+  }
+  return block;
+}
+
+function commentsBlock() {
+  const block = make("section", "side-block");
+  block.append(make("h2", "", "Comments"));
+  if (!current.comments.length) block.append(make("p", "muted", "No comments yet. Tweaks and ideas go here."));
+  const list = make("ul", "log");
+  for (const comment of current.comments) {
+    const line = make("li");
+    line.append(make("strong", "", `${nameOf(comment.author)} · ${formatDay(comment.createdAt.slice(0, 10))}`));
+    line.append(make("p", "", comment.body));
+    if (comment.author === me.person) {
+      line.append(
+        button("Edit", "text-button", () => editComment(comment)),
+        button("Delete", "text-button text-button-danger", () => deleteComment(comment))
+      );
+    }
+    list.append(line);
+  }
+  block.append(list);
+  if (canWrite()) {
+    const form = make("form", "stack-form");
+    const body = make("textarea");
+    body.rows = 3;
+    body.maxLength = 2000;
+    body.required = true;
+    body.placeholder = "A tweak, a tip, what to try next time";
+    body.setAttribute("aria-label", "Comment");
+    const submit = make("button", "button", "Add the comment");
+    submit.type = "submit";
+    form.append(body, submit);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      try {
+        setCurrent((await request(`/api/recipes/${encodeURIComponent(current.id)}/comments`, { method: "POST", body: { body: body.value } })).recipe);
+      } catch (error) {
+        pageError(error);
+      }
+    });
+    block.append(form);
+  }
+  return block;
+}
+
+function renderRecipe() {
+  const page = $("recipe");
+  const top = make("div", "recipe-top");
+  const drink = current.course === "drink";
+  top.append(button(drink ? "← All drinks" : "← All recipes", "text-button", () => go(drink ? "/drinks" : "/")));
+  page.replaceChildren(top);
+
+  const hero = make("header", "recipe-hero");
+  if (current.photo) {
+    const image = make("img", "recipe-photo");
+    image.src = current.photo;
+    image.alt = "";
+    hero.append(image);
+  }
+  const heading = make("div", "recipe-heading");
+  heading.append(make("p", "eyebrow", [drink ? DRINK_LABELS[current.drinkType] ?? "Drink" : COURSE_LABELS[current.course], ...current.cuisines.map(tagLabel)].join(" · ")));
+  heading.append(make("h1", "", current.title));
+  if (current.summary) heading.append(make("p", "recipe-summary", current.summary));
+  const facts = make("dl", "facts");
+  const fact = (label, value) => {
+    if (!value) return;
+    const item = make("div");
+    item.append(make("dt", "", label), make("dd", "", value));
+    facts.append(item);
+  };
+  if (drink) {
+    fact("Alcohol", current.alcoholic ? "Yes" : "None");
+    fact("Glass", current.glass);
+    fact("Garnish", current.garnish);
+  } else {
+    fact("Level", DIFFICULTY_HINTS[current.difficulty]);
+  }
+  fact("Preparation", duration(current.prepMinutes));
+  fact("Cooking", duration(current.cookMinutes));
+  fact("Total", duration(current.totalMinutes));
+  heading.append(facts);
+  const tags = [...current.techniques, ...current.diets];
+  if (tags.length) {
+    const chips = make("p", "chips");
+    for (const tag of tags) chips.append(make("span", "chip", tagLabel(tag)));
+    heading.append(chips);
+  }
+  heading.append(ratingRow(), actionsRow());
+  hero.append(heading);
+  page.append(hero);
+
+  const columns = make("div", "recipe-columns");
+  const main = make("div", "recipe-main");
+  main.append(ingredientsBlock(), stepsBlock());
+  if (current.notes) {
+    const notes = make("section", "notes");
+    notes.append(make("h2", "", "Notes"), make("p", "", current.notes));
+    main.append(notes);
+  }
+  if (current.pairing) {
+    const pairing = make("section", "notes");
+    pairing.append(make("h2", "", "To drink with it"), make("p", "", current.pairing));
+    main.append(pairing);
+  } else if (current.pairingHint) {
+    const pairing = make("section", "notes pairing-hint");
+    const head = make("div", "section-head");
+    const guide = make("a", "text-button", "The guide");
+    guide.href = "#/pairings";
+    head.append(make("h2", "", "To drink with it"), guide);
+    const list = make("dl", "pairing-list");
+    for (const [label, value] of [["Wine", current.pairingHint.wine], ["Without alcohol", current.pairingHint.alt]]) {
+      const item = make("div");
+      item.append(make("dt", "", label), make("dd", "", value));
+      list.append(item);
+    }
+    pairing.append(head, list, make("p", "muted small", current.pairingHint.why));
+    main.append(pairing);
+  }
+  const footer = make("p", "muted small");
+  if (current.source.url) {
+    const link = make("a", "", current.source.name || new URL(current.source.url).hostname.replace(/^www\./, ""));
+    link.href = current.source.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    footer.append("Adapted from ", link, ". ");
+  } else if (current.source.name) {
+    footer.append(`From ${current.source.name}. `);
+  }
+  if (current.editedAt) footer.append(`Changed here by ${nameOf(current.editedBy)} on ${formatDay(current.editedAt.slice(0, 10))}.`);
+  else if (current.origin === "app" && current.createdBy) footer.append(`Written here by ${nameOf(current.createdBy)}.`);
+  if (footer.childNodes.length) main.append(footer);
+  const side = make("aside", "recipe-side");
+  side.append(cookedBlock(), commentsBlock());
+  columns.append(main, side);
+  page.append(columns);
+}
+
+function setServings(servings) {
+  if (servings < 1 || servings > 200) return;
+  scale = servings / current.servings;
+  renderRecipe();
+}
+
+async function rate(value) {
+  try {
+    const { ratings } = await request(`/api/recipes/${encodeURIComponent(current.id)}/rating`, { method: "PUT", body: { stars: value } });
+    setCurrent({ ...current, ratings });
+  } catch (error) {
+    pageError(error);
+  }
+}
+
+async function toggleFavorite() {
+  try {
+    const { favorite } = await request(`/api/recipes/${encodeURIComponent(current.id)}/favorite`, { method: "PUT", body: { favorite: !current.favorite } });
+    setCurrent({ ...current, favorite });
+  } catch (error) {
+    pageError(error);
+  }
+}
+
+async function removeCooked(entry) {
+  if (!window.confirm(`Remove "made on ${formatDay(entry.day)}"?`)) return;
+  try {
+    setCurrent((await request(`/api/cooked/${encodeURIComponent(entry.id)}`, { method: "DELETE" })).recipe);
+  } catch (error) {
+    pageError(error);
+  }
+}
+
+async function editComment(comment) {
+  const body = window.prompt("Change your comment", comment.body);
+  if (body === null || body.trim() === comment.body) return;
+  try {
+    setCurrent((await request(`/api/comments/${encodeURIComponent(comment.id)}`, { method: "PUT", body: { body } })).recipe);
+  } catch (error) {
+    pageError(error);
+  }
+}
+
+async function deleteComment(comment) {
+  if (!window.confirm("Delete your comment?")) return;
+  try {
+    setCurrent((await request(`/api/comments/${encodeURIComponent(comment.id)}`, { method: "DELETE" })).recipe);
+  } catch (error) {
+    pageError(error);
+  }
+}
+
+async function resetRecipe() {
+  if (!window.confirm("Go back to the collection's version? Your changes to the recipe itself are lost; ratings, comments and lists stay.")) return;
+  try {
+    current = (await request(`/api/recipes/${encodeURIComponent(current.id)}/reset`, { method: "POST" })).recipe;
+    await loadRecipes();
+    renderRecipe();
+  } catch (error) {
+    pageError(error);
+  }
+}
+
+async function deleteRecipe() {
+  if (!window.confirm(`Delete "${current.title}" with its ratings and comments? This cannot be undone.`)) return;
+  try {
+    await request(`/api/recipes/${encodeURIComponent(current.id)}`, { method: "DELETE" });
+    recipes = recipes.filter((recipe) => recipe.id !== current.id);
+    current = null;
+    go("/");
+  } catch (error) {
+    pageError(error);
+  }
+}
+
+// ---------------------------------------------------------------- cooking mode
+
+let cookIndex = 0;
+let wakeLock = null;
+const flatSteps = () => current.steps.flatMap((group) => group.items.map((text) => ({ group: group.group, text })));
+
+async function keepAwake() {
+  try {
+    wakeLock = await navigator.wakeLock?.request("screen");
+  } catch {
+    wakeLock = null; // not allowed (battery saver): the screen may still turn off
+  }
+}
+
+function openCook() {
+  cookIndex = 0;
+  $("cook-title").textContent = current.title;
+  const list = make("ul", "ingredient-list");
+  for (const group of current.ingredients) {
+    if (group.group) list.append(make("li", "group-title", group.group));
+    for (const item of group.items) list.append(make("li", "", ingredientText(item, scale) + (item.note ? `, ${item.note}` : "")));
+  }
+  $("cook-ingredients").replaceChildren(list);
+  $("cook-ingredients").hidden = true;
+  $("cook").hidden = false;
+  document.body.classList.add("cooking");
+  keepAwake();
+  renderCook();
+}
+
+function renderCook() {
+  const steps = flatSteps();
+  const step = steps[cookIndex];
+  $("cook-group").textContent = step.group;
+  $("cook-step").textContent = step.text;
+  $("cook-count").textContent = `Step ${cookIndex + 1} of ${steps.length}`;
+  $("cook-prev").disabled = cookIndex === 0;
+  $("cook-next").textContent = cookIndex === steps.length - 1 ? "Done" : "Next →";
+}
+
+function closeCook() {
+  if ($("cook").hidden) return;
+  $("cook").hidden = true;
+  document.body.classList.remove("cooking");
+  wakeLock?.release().catch(() => {});
+  wakeLock = null;
+}
+
+$("cook-prev").addEventListener("click", () => {
+  cookIndex = Math.max(0, cookIndex - 1);
+  renderCook();
+});
+$("cook-next").addEventListener("click", () => {
+  if (cookIndex === flatSteps().length - 1) return go(`/r/${encodeURIComponent(current.id)}`);
+  cookIndex += 1;
+  renderCook();
+});
+$("cook-close").addEventListener("click", () => go(`/r/${encodeURIComponent(current.id)}`));
+$("cook-ingredients-toggle").addEventListener("click", () => { $("cook-ingredients").hidden = !$("cook-ingredients").hidden; });
+document.addEventListener("keydown", (event) => {
+  if ($("cook").hidden) return;
+  if (event.key === "ArrowRight") $("cook-next").click();
+  if (event.key === "ArrowLeft") $("cook-prev").click();
+  if (event.key === "Escape") $("cook-close").click();
+});
+// The wake lock ends when the tab is hidden: take it again on return.
+document.addEventListener("visibilitychange", () => {
+  if (!$("cook").hidden && document.visibilityState === "visible") keepAwake();
+});
+
+// ---------------------------------------------------------------- lists
+
+let listsFor = null; // the recipe the lists dialog adds to, or null to manage them
+
+function renderLists() {
+  $("lists-heading").textContent = listsFor ? `Lists for ${listsFor.title}` : "My lists";
+  $("lists-note").textContent = listsFor ? "Tick the lists this recipe belongs to. Only you see your lists." : "Only you see your lists and favorites.";
+  $("list-choices").replaceChildren(...(lists.length ? lists.map((list) => {
+    const row = make("div", "list-choice");
+    if (listsFor) {
+      const label = make("label");
+      const box = make("input");
+      box.type = "checkbox";
+      box.checked = listsFor.lists.includes(list.id);
+      box.addEventListener("change", () => toggleList(list, box.checked));
+      label.append(box, make("span", "", list.name));
+      row.append(label);
+    } else {
+      row.append(make("span", "", `${list.name} (${list.count})`),
+        button("Rename", "text-button", () => renameList(list)),
+        button("Delete", "text-button text-button-danger", () => deleteList(list)));
+    }
+    return row;
+  }) : [make("p", "muted", "No lists yet.")]));
+}
+
+function openLists(recipe) {
+  listsFor = recipe;
+  showMessage($("lists-error"), "");
+  renderLists();
+  $("lists-dialog").showModal();
+}
+
+async function toggleList(list, add) {
+  try {
+    ({ lists } = await request(`/api/lists/${encodeURIComponent(list.id)}/recipes/${encodeURIComponent(listsFor.id)}`, { method: add ? "PUT" : "DELETE" }));
+    const next = add ? [...listsFor.lists, list.id] : listsFor.lists.filter((id) => id !== list.id);
+    listsFor = { ...listsFor, lists: next };
+    if (current?.id === listsFor.id) setCurrent({ ...current, lists: next });
+    renderLists();
+  } catch (error) {
+    showMessage($("lists-error"), error.message);
+  }
+}
+
+async function renameList(list) {
+  const name = window.prompt("New name", list.name);
+  if (!name || name === list.name) return;
+  try {
+    ({ lists } = await request(`/api/lists/${encodeURIComponent(list.id)}`, { method: "PUT", body: { name } }));
+    renderLists();
+  } catch (error) {
+    showMessage($("lists-error"), error.message);
+  }
+}
+
+async function deleteList(list) {
+  if (!window.confirm(`Delete the list "${list.name}"? Its recipes stay in the collection.`)) return;
+  try {
+    ({ lists } = await request(`/api/lists/${encodeURIComponent(list.id)}`, { method: "DELETE" }));
+    recipes = recipes.map((recipe) => ({ ...recipe, lists: recipe.lists.filter((id) => id !== list.id) }));
+    if (filters.show === `list:${list.id}`) filters.show = "all";
+    renderLists();
+  } catch (error) {
+    showMessage($("lists-error"), error.message);
+  }
+}
+
+$("new-list-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const name = $("new-list").value.trim();
+  if (!name) return;
+  try {
+    ({ lists } = await request("/api/lists", { method: "POST", body: { name } }));
+    $("new-list").value = "";
+    showMessage($("lists-error"), "");
+    if (listsFor) {
+      const created = lists.find((list) => list.name === name);
+      if (created) await toggleList(created, true);
+    }
+    renderLists();
+  } catch (error) {
+    showMessage($("lists-error"), error.message);
+  }
+});
+$("manage-lists").addEventListener("click", () => openLists(null));
+$("lists-close").addEventListener("click", () => $("lists-dialog").close());
+$("lists-dialog").addEventListener("close", async () => {
+  if (!$("browse").hidden) renderBrowse();
+  if (!$("recipe").hidden) renderRecipe();
+});
+
+// ---------------------------------------------------------------- the editor
+
+let editing = null;
+
+// "# Filling" lines start a group; for steps, an empty line separates two steps.
+function toGroups(textValue, splitter) {
+  const groups = [{ group: "", items: [] }];
+  for (const chunk of splitter(textValue)) {
+    const heading = chunk.match(/^#\s*(.+)$/);
+    if (heading) groups.push({ group: heading[1].trim(), items: [] });
+    else groups.at(-1).items.push(chunk);
+  }
+  return groups.filter((group) => group.items.length);
+}
+
+const ingredientLines = (value) => value.split("\n").map((line) => line.trim()).filter(Boolean);
+const stepChunks = (value) => value.split(/\n\s*\n/).flatMap((chunk) => {
+  const lines = chunk.trim().split("\n");
+  // A heading on its own line before the step's text.
+  return /^#/.test(lines[0]) && lines.length > 1 ? [lines[0], lines.slice(1).join("\n")] : [chunk.trim()];
+}).filter(Boolean);
+
+function fromGroups(groups, line, joiner) {
+  return groups.map((group) => [group.group ? `# ${group.group}` : "", ...group.items.map(line)].filter(Boolean).join(joiner)).join(joiner + (joiner === "\n" ? "" : ""));
+}
+
+function lineOf(item) {
+  const amount = item.qty === null ? "" : item.qtyMax ? `${item.qty}-${item.qtyMax}` : `${item.qty}`;
+  return [amount, item.unit, item.item].filter(Boolean).join(" ") + (item.note ? `, ${item.note}` : "");
+}
+
+function openEditor(recipe) {
+  editing = recipe;
+  $("editor-heading").textContent = recipe ? `Change "${recipe.title}"` : "New recipe";
+  fillSelect($("f-course"), Object.entries(COURSE_LABELS), recipe?.course ?? "main");
+  fillSelect($("f-difficulty"), Object.entries(DIFFICULTY_HINTS), recipe?.difficulty ?? "intermediate");
+  fillSelect($("f-drink-type"), Object.entries(DRINK_LABELS), recipe?.drinkType || "cocktail");
+  $("f-alcoholic").value = recipe?.course === "drink" ? (recipe.alcoholic ? "yes" : "no") : "";
+  $("f-glass").value = recipe?.glass ?? "";
+  $("f-garnish").value = recipe?.garnish ?? "";
+  toggleDrinkFields();
+  $("f-title").value = recipe?.title ?? "";
+  $("f-summary").value = recipe?.summary ?? "";
+  $("f-servings").value = recipe?.servings ?? "";
+  $("f-prep").value = recipe?.prepMinutes ?? "";
+  $("f-cook").value = recipe?.cookMinutes ?? "";
+  $("f-total").value = recipe?.totalMinutes ?? "";
+  $("f-cuisines").value = recipe?.cuisines.join(", ") ?? "";
+  $("f-techniques").value = recipe?.techniques.join(", ") ?? "";
+  $("f-diets").value = recipe?.diets.join(", ") ?? "";
+  $("f-ingredients").value = recipe ? fromGroups(recipe.ingredients, lineOf, "\n") : "";
+  $("f-steps").value = recipe ? recipe.steps.map((group) => [group.group ? `# ${group.group}` : "", ...group.items].filter(Boolean).join("\n\n")).join("\n\n") : "";
+  $("f-notes").value = recipe?.notes ?? "";
+  $("f-pairing").value = recipe?.pairing ?? "";
+  $("f-source-name").value = recipe?.source.name ?? "";
+  $("f-source-url").value = recipe?.source.url ?? "";
+  showMessage($("editor-error"), recipe?.origin === "repo"
+    ? "This recipe comes from the collection: once changed here, updates from the collection no longer replace it (\"Undo our changes\" brings them back)."
+    : "");
+  $("editor-error").classList.toggle("form-note", recipe?.origin === "repo");
+  $("f-title").focus();
+}
+
+const numberOrNull = (id) => $(id).value === "" ? null : Number($(id).value);
+const listOf = (id) => $(id).value.split(",").map((value) => value.trim()).filter(Boolean);
+
+$("recipe-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const body = {
+    title: $("f-title").value,
+    summary: $("f-summary").value,
+    course: $("f-course").value,
+    difficulty: $("f-difficulty").value,
+    servings: numberOrNull("f-servings"),
+    time: { prep: numberOrNull("f-prep"), cook: numberOrNull("f-cook"), total: numberOrNull("f-total") },
+    cuisines: listOf("f-cuisines"),
+    techniques: listOf("f-techniques"),
+    diets: listOf("f-diets"),
+    ingredients: toGroups($("f-ingredients").value, ingredientLines),
+    steps: toGroups($("f-steps").value, stepChunks),
+    notes: $("f-notes").value,
+    pairing: $("f-pairing").value,
+    source: { name: $("f-source-name").value, url: $("f-source-url").value }
+  };
+  if (body.course === "drink") {
+    body.drink = {
+      type: $("f-drink-type").value,
+      alcoholic: $("f-alcoholic").value === "" ? null : $("f-alcoholic").value === "yes",
+      glass: $("f-glass").value,
+      garnish: $("f-garnish").value
+    };
+  }
+  try {
+    const { recipe } = editing
+      ? await request(`/api/recipes/${encodeURIComponent(editing.id)}`, { method: "PUT", body })
+      : await request("/api/recipes", { method: "POST", body });
+    current = recipe;
+    await loadRecipes();
+    go(`/r/${encodeURIComponent(recipe.id)}`);
+  } catch (error) {
+    $("editor-error").classList.remove("form-note");
+    showMessage($("editor-error"), error.message);
+  }
+});
+function toggleDrinkFields() {
+  $("drink-fields").hidden = $("f-course").value !== "drink";
+}
+$("f-course").addEventListener("change", toggleDrinkFields);
+
+$("editor-cancel").addEventListener("click", () => go(editing ? `/r/${encodeURIComponent(editing.id)}` : "/"));
+
+// ---------------------------------------------------------------- today
+
+async function loadToday() {
+  try {
+    if (!todayData || todayData.day !== today()) todayData = await request("/api/today");
+  } catch {
+    todayData = null;
+  }
+  renderToday();
+}
+
+function smallCard(id, eyebrow) {
+  const recipe = recipes.find((entry) => entry.id === id);
+  if (!recipe) return null;
+  const link = card(recipe);
+  link.classList.add("card-today");
+  link.querySelector(".card-body").prepend(make("p", "eyebrow", eyebrow));
+  return link;
+}
+
+function renderToday() {
+  const band = $("today");
+  if (!todayData?.recipe || mode !== "recipes" || $("browse").hidden) {
+    band.hidden = true;
+    return;
+  }
+  const items = [smallCard(todayData.recipe, "Recipe of the day"), smallCard(todayData.drink, "Drink of the day")].filter(Boolean);
+  const ingredient = make("article", "ingredient-day");
+  ingredient.append(make("p", "eyebrow", "Ingredient of the day"), make("h3", "", todayData.ingredient.name),
+    make("p", "", todayData.ingredient.about), make("p", "muted small", `Tip: ${todayData.ingredient.tip}`));
+  const using = todayData.ingredient.recipes.map((id) => recipes.find((entry) => entry.id === id)).filter(Boolean);
+  if (using.length) {
+    const line = make("p", "ingredient-uses");
+    line.append("In ");
+    using.slice(0, 4).forEach((recipe, index) => {
+      const link = make("a", "", recipe.title);
+      link.href = `#/r/${encodeURIComponent(recipe.id)}`;
+      line.append(index ? ", " : "", link);
+    });
+    if (using.length > 4) line.append(` and ${using.length - 4} more`);
+    line.append(".");
+    ingredient.append(line);
+  }
+  band.replaceChildren(...items, ingredient);
+  band.hidden = false;
+}
+
+// ---------------------------------------------------------------- suggestions
+
+async function renderSuggestions() {
+  if (!suggestFor) suggestFor = me.person ?? "both";
+  fillSelect($("suggest-for"), [["user1", nameOf("user1")], ["user2", nameOf("user2")], ["both", "Both of us"]], suggestFor);
+  $("survey-link").hidden = !canWrite();
+  const box = $("suggestions");
+  box.replaceChildren(make("p", "muted", "Finding ideas…"));
+  try {
+    const [{ sections }, survey] = await Promise.all([
+      request(`/api/suggestions?for=${suggestFor}`),
+      canWrite() ? request("/api/survey") : Promise.resolve(null)
+    ]);
+    const nudge = $("survey-nudge");
+    nudge.hidden = !(survey && !survey.surveys[me.person]);
+    if (!nudge.hidden) {
+      const link = make("a", "", "Answer a few questions");
+      link.href = "#/survey";
+      nudge.replaceChildren(link, " about what you like and want to learn: the suggestions get much better.");
+    }
+    if (!sections.length) {
+      box.replaceChildren(make("p", "empty", "No suggestions yet: they come with the recipes and your ratings."));
+      return;
+    }
+    box.replaceChildren(...sections.map((section) => {
+      const block = make("section", "suggestion-section");
+      block.append(make("h2", "", section.title), make("p", "muted", section.note));
+      const cards = make("div", "cards");
+      for (const item of section.items) {
+        const recipe = recipes.find((entry) => entry.id === item.id);
+        if (!recipe) continue;
+        const node = card(recipe);
+        if (item.reasons.length) {
+          const reasons = make("ul", "reasons");
+          for (const reason of item.reasons) reasons.append(make("li", "", reason));
+          node.querySelector(".card-body").append(reasons);
+        }
+        cards.append(node);
+      }
+      block.append(cards);
+      return block;
+    }));
+  } catch (error) {
+    box.replaceChildren();
+    pageError(error);
+  }
+}
+
+$("suggest-for").addEventListener("change", () => {
+  suggestFor = $("suggest-for").value;
+  renderSuggestions();
+});
+
+// ---------------------------------------------------------------- the survey
+
+const FEELING_LABELS = [["", "–"], ["love", "Love"], ["curious", "To discover"], ["no", "Not for me"]];
+
+function checkboxes(container, values, labels, checked) {
+  container.replaceChildren(...values.map((value) => {
+    const label = make("label", "check");
+    const box = make("input");
+    box.type = "checkbox";
+    box.value = value;
+    box.checked = checked.includes(value);
+    label.append(box, make("span", "", labels(value)));
+    return label;
+  }));
+}
+
+const checkedIn = (id) => [...$(id).querySelectorAll("input:checked")].map((box) => box.value);
+
+function cuisineRow(cuisine, feeling) {
+  const row = make("label", "cuisine-row");
+  row.append(make("span", "", tagLabel(cuisine)));
+  const select = make("select");
+  select.dataset.cuisine = cuisine;
+  for (const [value, label] of FEELING_LABELS) select.append(option(value, label, value === (feeling ?? "")));
+  select.className = feeling ? `feeling-${feeling}` : "";
+  select.addEventListener("change", () => { select.className = select.value ? `feeling-${select.value}` : ""; });
+  row.append(select);
+  return row;
+}
+
+function describeSurvey(answers) {
+  const list = make("dl", "survey-summary");
+  const entry = (label, value) => {
+    if (!value) return;
+    const item = make("div");
+    item.append(make("dt", "", label), make("dd", "", value));
+    list.append(item);
+  };
+  const by = (feeling) => Object.entries(answers.cuisines).filter(([, value]) => value === feeling).map(([cuisine]) => tagLabel(cuisine)).join(", ");
+  entry("Loves", by("love"));
+  entry("To discover", by("curious"));
+  entry("Not for them", by("no"));
+  entry("More of", answers.courses.map((course) => COURSE_LABELS[course]).join(", "));
+  entry("To learn", answers.techniques.map(tagLabel).join(", "));
+  entry("In the kitchen", { comfort: "Keep it easy", balanced: "A bit of everything", challenge: "Challenge me" }[answers.challenge]);
+  entry("Weeknight", answers.weeknightMinutes ? duration(answers.weeknightMinutes) : "");
+  entry("Spice", answers.spice ? tagLabel(answers.spice) : "");
+  entry("Avoids", answers.avoid.join(", "));
+  entry("Drinks", [{ yes: "Alcohol: yes", sometimes: "Alcohol: sometimes", no: "No alcohol" }[answers.drinks.alcohol],
+    ...answers.drinks.types.map((type) => DRINK_LABELS[type])].join(", "));
+  entry("Dreams of", answers.wishes);
+  return list;
+}
+
+async function openSurvey() {
+  showMessage($("survey-error"), "");
+  try {
+    const data = await request("/api/survey");
+    const mine = data.surveys[me.person];
+    const answers = mine ?? { cuisines: {}, courses: [], techniques: [], challenge: "balanced", weeknightMinutes: null, diets: [], avoid: [], spice: null, drinks: { alcohol: "sometimes", types: [] }, wishes: "" };
+    const known = [...new Set([...data.options.cuisines, ...recipes.flatMap((recipe) => recipe.cuisines), ...Object.keys(answers.cuisines)])].sort();
+    $("s-cuisines").replaceChildren(...known.map((cuisine) => cuisineRow(cuisine, answers.cuisines[cuisine])));
+    checkboxes($("s-courses"), data.options.courses.filter((course) => course !== "drink"), (course) => COURSE_LABELS[course], answers.courses);
+    const techniques = [...new Set([...data.options.techniques, ...answers.techniques])];
+    checkboxes($("s-techniques"), techniques, tagLabel, answers.techniques);
+    checkboxes($("s-diets"), data.options.diets, tagLabel, answers.diets);
+    checkboxes($("s-drinks"), data.options.drinkTypes.filter((type) => type !== "other"), (type) => DRINK_LABELS[type], answers.drinks.types);
+    $("s-challenge").value = answers.challenge;
+    $("s-time").value = answers.weeknightMinutes ?? "";
+    $("s-spice").value = answers.spice ?? "";
+    $("s-avoid").value = answers.avoid.join(", ");
+    $("s-alcohol").value = answers.drinks.alcohol;
+    $("s-wishes").value = answers.wishes;
+    $("s-new-cuisine").value = "";
+    const other = me.person === "user1" ? "user2" : "user1";
+    const box = $("other-survey");
+    box.hidden = !data.surveys[other];
+    if (data.surveys[other]) box.replaceChildren(make("h2", "", `${nameOf(other)}'s tastes`), describeSurvey(data.surveys[other]));
+  } catch (error) {
+    pageError(error);
+  }
+}
+
+$("s-new-cuisine").addEventListener("change", () => {
+  const cuisine = $("s-new-cuisine").value.normalize("NFKD").replace(/[̀-ͯ]/g, "").trim().toLowerCase().replace(/[\s_]+/g, "-");
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(cuisine)) return;
+  if (!$("s-cuisines").querySelector(`select[data-cuisine="${cuisine}"]`)) $("s-cuisines").append(cuisineRow(cuisine, "curious"));
+  $("s-new-cuisine").value = "";
+});
+
+$("survey-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const cuisines = {};
+  for (const select of $("s-cuisines").querySelectorAll("select")) if (select.value) cuisines[select.dataset.cuisine] = select.value;
+  const body = {
+    cuisines,
+    courses: checkedIn("s-courses"),
+    techniques: checkedIn("s-techniques"),
+    challenge: $("s-challenge").value,
+    weeknightMinutes: $("s-time").value ? Number($("s-time").value) : null,
+    diets: checkedIn("s-diets"),
+    avoid: $("s-avoid").value.split(",").map((value) => value.trim()).filter(Boolean),
+    spice: $("s-spice").value || null,
+    drinks: { alcohol: $("s-alcohol").value, types: checkedIn("s-drinks") },
+    wishes: $("s-wishes").value
+  };
+  try {
+    await request("/api/survey", { method: "PUT", body });
+    todayData = null;
+    go("/for-you");
+  } catch (error) {
+    showMessage($("survey-error"), error.message);
+  }
+});
+
+// ---------------------------------------------------------------- names
+
+$("edit-name").addEventListener("click", () => {
+  $("name").value = nameOf(me.person);
+  showMessage($("name-error"), "");
+  $("names").showModal();
+  $("name").select();
+});
+$("names-cancel").addEventListener("click", () => $("names").close());
+$("names-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    ({ people } = await request(`/api/people/${me.person}`, { method: "PUT", body: { name: $("name").value } }));
+    $("names").close();
+    drawName();
+    if (!$("recipe").hidden) renderRecipe();
+  } catch (error) {
+    showMessage($("name-error"), error.message);
+  }
+});
+
+function drawName() {
+  $("edit-name").hidden = !me.person;
+  if (me.person) $("edit-name").textContent = `${nameOf(me.person)} ✎`;
+}
+
+async function start() {
+  try {
+    const data = await request("/api/me");
+    me = data.user;
+    people = data.people;
+    await loadRecipes();
+  } catch (error) {
+    pageError(error);
+    return;
+  }
+  drawName();
+  if (!me.person) pageError("Your certificate is not linked to one of the two people: you can look, but not rate, comment or change anything.");
+  await route();
+}
+
+start();

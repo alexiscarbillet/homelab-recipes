@@ -1,0 +1,45 @@
+{
+  "title": "Shakshuka",
+  "summary": "Eggs poached in a spiced tomato and pepper sauce.",
+  "course": "main",
+  "cuisines": [
+    "north african",
+    "middle eastern"
+  ],
+  "difficulty": "easy",
+  "techniques": [
+    "simmering",
+    "poaching"
+  ],
+  "diets": [
+    "vegetarian",
+    "gluten-free"
+  ],
+  "servings": 2,
+  "time": {
+    "prep": 10,
+    "cook": 25
+  },
+  "ingredients": [
+    "2 tbsp olive oil",
+    "1 onion, sliced",
+    "1 red pepper, sliced",
+    "3 cloves garlic, chopped",
+    "1 tsp cumin",
+    "1 tsp sweet paprika",
+    "1/4 tsp chili flakes",
+    "400 g canned tomatoes",
+    "4 eggs",
+    "salt",
+    "fresh coriander, to serve",
+    "feta, to serve"
+  ],
+  "steps": [
+    "Soften the onion and pepper in the oil over medium heat, about 8 minutes.",
+    "Add the garlic and spices and stir for 1 minute.",
+    "Add the tomatoes, season and simmer until thick, about 10 minutes.",
+    "Make 4 wells, crack an egg into each, cover and cook until the whites are set, 5 to 7 minutes.",
+    "Top with feta and coriander; serve from the pan with bread."
+  ],
+  "pairing": "A light, chilled red such as a Gamay"
+}

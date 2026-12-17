@@ -1,0 +1,42 @@
+{
+  "title": "Masala chai",
+  "summary": "Black tea simmered with milk, ginger and warm spices.",
+  "course": "drink",
+  "cuisines": [
+    "indian"
+  ],
+  "difficulty": "easy",
+  "techniques": [
+    "simmering"
+  ],
+  "diets": [
+    "vegetarian"
+  ],
+  "servings": 2,
+  "servingsLabel": "cups",
+  "time": {
+    "prep": 5,
+    "cook": 10
+  },
+  "drink": {
+    "type": "tea",
+    "glass": "Mug"
+  },
+  "ingredients": [
+    "300 ml water",
+    "200 ml milk",
+    "2 tsp loose black tea, Assam if possible",
+    "3 cardamom pods, crushed",
+    "2 cloves",
+    "1 small cinnamon stick",
+    "2 slices ginger",
+    "2 tsp sugar, or to taste"
+  ],
+  "steps": [
+    "Bring the water to a boil with the cardamom, cloves, cinnamon and ginger; simmer 3 minutes.",
+    "Add the tea and simmer 2 minutes.",
+    "Add the milk and sugar and bring just back to a boil, watching that it does not rise over.",
+    "Strain into cups."
+  ],
+  "notes": "For a stronger chai, let it rise to the boil and settle three times before straining."
+}
