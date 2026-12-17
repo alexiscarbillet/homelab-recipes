@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, readFileSync, statSync } from "node:fs";
+import { createReadStream, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -17,6 +17,10 @@ const MAX_BODY_BYTES = 128 * 1024;
 const MAX_NAME_LENGTH = 40;
 const MAX_APP_RECIPES = 2000;
 const MAX_LISTS = 50;
+// Uploaded photos: JPEG only (the page re-encodes them to at most 2000 px), 4 MiB each.
+const MAX_PHOTO_UPLOAD = 4 * 1024 * 1024;
+const MAX_PHOTOS_PER_RECIPE = 60;
+const MAX_PHOTOS = 5000;
 const NOT_LINKED = "Your certificate is not linked to one of the two people: you can look, but not rate, comment or change anything.";
 const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../public");
 const STATIC_FILES = new Map([
@@ -107,6 +111,43 @@ function sendStatic(response, pathname, request) {
   response.writeHead(200, headers);
   response.end(useGzip ? gzip : body);
   return true;
+}
+
+// A JPEG upload, as raw bytes.
+function readPhoto(request) {
+  return new Promise((resolveBody, rejectBody) => {
+    if ((request.headers["content-type"] ?? "").toLowerCase() !== "image/jpeg") {
+      request.resume();
+      rejectBody(new HttpError(415, "Content-Type must be image/jpeg."));
+      return;
+    }
+    const chunks = [];
+    let length = 0;
+    let oversized = false;
+    request.on("data", (chunk) => {
+      length += chunk.length;
+      if (length > MAX_PHOTO_UPLOAD) {
+        if (!oversized) {
+          oversized = true;
+          rejectBody(new HttpError(413, "The photo is too large (4 MB at most)."));
+        }
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.on("end", () => {
+      if (oversized) return;
+      const bytes = Buffer.concat(chunks);
+      // A JPEG starts with FF D8 FF and ends with FF D9.
+      if (bytes.length < 100 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff
+        || bytes[bytes.length - 2] !== 0xff || bytes[bytes.length - 1] !== 0xd9) {
+        rejectBody(new HttpError(400, "The photo must be a JPEG image."));
+        return;
+      }
+      resolveBody(bytes);
+    });
+    request.on("error", rejectBody);
+  });
 }
 
 function readJson(request) {
@@ -234,7 +275,11 @@ function recipeInput(payload) {
 }
 
 const parse = (json) => JSON.parse(json);
-const photoUrl = (row) => row.photo ? `/photos/${encodeURIComponent(row.id)}?v=${row.repo_hash.slice(0, 12)}` : "";
+const PHOTO_ID = /^[0-9a-f-]{36}$/;
+const uploadUrl = (id) => `/uploads/${id}.jpg`;
+// The picture of a recipe: the cover chosen in the app, else the repository's photo.
+const photoUrl = (row) => row.cover_photo ? uploadUrl(row.cover_photo)
+  : row.photo ? `/photos/${encodeURIComponent(row.id)}?v=${row.repo_hash.slice(0, 12)}` : "";
 
 // ---------------------------------------------------------------- metrics
 
@@ -280,6 +325,12 @@ function metricsText(app) {
     "# HELP homelab_recipes_cooked Times a recipe was marked as made, both people together.",
     "# TYPE homelab_recipes_cooked gauge",
     `homelab_recipes_cooked ${count("cooked")}`,
+    "# HELP homelab_recipes_photos Photos uploaded in the app.",
+    "# TYPE homelab_recipes_photos gauge",
+    `homelab_recipes_photos ${count("photos")}`,
+    "# HELP homelab_recipes_photos_size_bytes Size of the uploaded photos.",
+    "# TYPE homelab_recipes_photos_size_bytes gauge",
+    `homelab_recipes_photos_size_bytes ${app.database.prepare("SELECT COALESCE(SUM(bytes), 0) AS bytes FROM photos").get().bytes}`,
     "# HELP homelab_recipes_comments Comments on recipes.",
     "# TYPE homelab_recipes_comments gauge",
     `homelab_recipes_comments ${count("comments")}`,
@@ -319,9 +370,15 @@ export function createApp({
   dbPath = defaultDatabasePath(),
   env = process.env,
   clock = () => new Date(),
-  contentOptions = {}
+  contentOptions = {},
+  photosDir = process.env.PHOTOS_DIR || join(dirname(resolve(dbPath)), "photos")
 } = {}) {
   const database = createDatabase(dbPath);
+  mkdirSync(photosDir, { recursive: true });
+  const photoFile = (id) => join(photosDir, `${id}.jpg`);
+  const removePhotoFiles = (ids) => {
+    for (const id of ids) rmSync(photoFile(id), { force: true });
+  };
   const content = createContent(database, { clock, ...contentOptions });
   const separateMetrics = Boolean(env.METRICS_PORT);
   // PEOPLE: the certificate names of user1 and user2, in that order ("alice,bob").
@@ -460,7 +517,10 @@ export function createApp({
         SELECT list_recipes.list_id AS id FROM list_recipes JOIN lists ON lists.id = list_recipes.list_id
         WHERE lists.owner = ? AND list_recipes.recipe_id = ?`).all(me.person, row.id).map((entry) => entry.id) : [],
       comments,
-      cooked
+      cooked,
+      cover: row.cover_photo,
+      photos: database.prepare("SELECT * FROM photos WHERE recipe_id = ? ORDER BY created_at DESC").all(row.id)
+        .map((photo) => ({ id: photo.id, url: uploadUrl(photo.id), person: photo.person, caption: photo.caption, cookedId: photo.cooked_id, createdAt: photo.created_at }))
     });
   }
 
@@ -636,7 +696,9 @@ export function createApp({
         if (row.origin !== "app") {
           throw new HttpError(409, "This recipe comes from the collection and cannot be deleted here.");
         }
+        const photos = database.prepare("SELECT id FROM photos WHERE recipe_id = ?").all(id).map((photo) => photo.id);
         database.prepare("DELETE FROM recipes WHERE id = ?").run(id);
+        removePhotoFiles(photos);
         return sendJson(response, 200, { deleted: true });
       }
     }
@@ -767,6 +829,65 @@ export function createApp({
       return sendJson(response, 200, { lists: myLists(me.person) });
     }
 
+    // Photos: either person adds them to any recipe (optionally to one of their "made it" entries);
+    // each changes or deletes only their own; either picks a recipe's cover.
+    if ((match = routeMatch(pathname, /^\/api\/recipes\/([^/]+)\/photos$/)) && method === "POST") {
+      linked(me, "photo.write", pathname);
+      const row = recipeRow(match[0]);
+      const caption = text(url.searchParams.get("caption") ?? "", { field: "The caption", max: 200 });
+      const cookedId = url.searchParams.get("cooked") || null;
+      if (cookedId) {
+        const entry = database.prepare("SELECT person, recipe_id FROM cooked WHERE id = ?").get(cookedId);
+        if (!entry || entry.recipe_id !== row.id || entry.person !== me.person) throw new HttpError(400, "That \"made it\" entry is not yours.");
+      }
+      const bytes = await readPhoto(request);
+      const id = randomUUID();
+      withTransaction(database, () => {
+        if (database.prepare("SELECT COUNT(*) AS count FROM photos WHERE recipe_id = ?").get(row.id).count >= MAX_PHOTOS_PER_RECIPE) {
+          throw new HttpError(400, `At most ${MAX_PHOTOS_PER_RECIPE} photos per recipe.`);
+        }
+        if (database.prepare("SELECT COUNT(*) AS count FROM photos").get().count >= MAX_PHOTOS) throw new HttpError(400, "The photo storage is full.");
+        // Written to a temporary name first, so a crash never leaves half a file under its id.
+        const temporary = `${photoFile(id)}.part`;
+        writeFileSync(temporary, bytes, { mode: 0o640 });
+        renameSync(temporary, photoFile(id));
+        database.prepare("INSERT INTO photos (id, recipe_id, person, cooked_id, caption, bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+          .run(id, row.id, me.person, cookedId, caption, bytes.length, now());
+        // The first photo of a recipe without a picture becomes its cover.
+        if (!row.photo && !row.cover_photo) database.prepare("UPDATE recipes SET cover_photo = ? WHERE id = ?").run(id, row.id);
+      });
+      return sendJson(response, 201, { recipe: fullView(recipeRow(row.id), me) });
+    }
+
+    if ((match = routeMatch(pathname, /^\/api\/photos\/([^/]+)$/)) && (method === "PUT" || method === "DELETE")) {
+      linked(me, "photo.write", pathname);
+      const photo = database.prepare("SELECT * FROM photos WHERE id = ?").get(match[0]);
+      if (!photo) throw new HttpError(404, "Photo not found.");
+      if (photo.person !== me.person) forbid(me.identity, "photo.write", pathname, "You can only change your own photos.");
+      if (method === "DELETE") {
+        withTransaction(database, () => {
+          database.prepare("UPDATE recipes SET cover_photo = NULL WHERE cover_photo = ?").run(photo.id);
+          database.prepare("DELETE FROM photos WHERE id = ?").run(photo.id);
+        });
+        removePhotoFiles([photo.id]);
+      } else {
+        const caption = text((await readJson(request)).caption, { field: "The caption", max: 200 });
+        database.prepare("UPDATE photos SET caption = ? WHERE id = ?").run(caption, photo.id);
+      }
+      return sendJson(response, 200, { recipe: fullView(recipeRow(photo.recipe_id), me) });
+    }
+
+    if ((match = routeMatch(pathname, /^\/api\/recipes\/([^/]+)\/cover$/)) && method === "PUT") {
+      linked(me, "photo.write", pathname);
+      const row = recipeRow(match[0]);
+      const { photo } = await readJson(request);
+      if (photo !== null && !(typeof photo === "string" && database.prepare("SELECT 1 FROM photos WHERE id = ? AND recipe_id = ?").get(photo, row.id))) {
+        throw new HttpError(400, "Choose one of this recipe's photos, or null for none.");
+      }
+      database.prepare("UPDATE recipes SET cover_photo = ? WHERE id = ?").run(photo, row.id);
+      return sendJson(response, 200, { recipe: fullView(recipeRow(row.id), me) });
+    }
+
     if (method === "GET" && pathname === "/api/today") {
       return sendJson(response, 200, todayPicks());
     }
@@ -827,6 +948,25 @@ export function createApp({
     createReadStream(path).pipe(response);
   }
 
+  // An uploaded photo. Its id never changes content, so it is cached for good.
+  function sendUpload(response, id, request) {
+    if (!PHOTO_ID.test(id) || !database.prepare("SELECT 1 FROM photos WHERE id = ?").get(id)) return sendJson(response, 404, { error: "Not found." });
+    const headers = { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=31536000, immutable", ...SECURITY_HEADERS, "ETag": `"${id}"` };
+    if (request.headers["if-none-match"] === `"${id}"`) {
+      response.writeHead(304, headers);
+      return response.end();
+    }
+    let size;
+    try {
+      size = statSync(photoFile(id)).size;
+    } catch {
+      return sendJson(response, 404, { error: "Not found." });
+    }
+    headers["Content-Length"] = size;
+    response.writeHead(200, headers);
+    createReadStream(photoFile(id)).pipe(response);
+  }
+
   const server = createServer(async (request, response) => {
     try {
       const url = new URL(request.url, "http://localhost");
@@ -840,6 +980,10 @@ export function createApp({
       }
       if (request.method === "GET" && sendStatic(response, pathname, request)) {
         return;
+      }
+      const upload = pathname.match(/^\/uploads\/([0-9a-f-]{36})\.jpg$/);
+      if (upload && request.method === "GET") {
+        return sendUpload(response, upload[1], request);
       }
       const photo = routeMatch(pathname, /^\/photos\/([^/]+)$/);
       if (photo && request.method === "GET") {

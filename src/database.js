@@ -57,6 +57,7 @@ export function createDatabase(dbPath = defaultDatabasePath()) {
       glass TEXT NOT NULL DEFAULT '',
       garnish TEXT NOT NULL DEFAULT '',
       photo TEXT NOT NULL DEFAULT '',
+      cover_photo TEXT,
       search TEXT NOT NULL DEFAULT '',
       repo_hash TEXT NOT NULL DEFAULT '',
       created_by TEXT CHECK (created_by IS NULL OR created_by IN ('user1', 'user2')),
@@ -135,6 +136,20 @@ export function createDatabase(dbPath = defaultDatabasePath()) {
       drink_id TEXT,
       ingredient TEXT NOT NULL
     ) STRICT;
+
+    -- Photos taken while cooking, uploaded in the app (files in PHOTOS_DIR/<id>.jpg, resized and
+    -- stripped of their metadata by the browser). Either person may pick one as a recipe's cover
+    -- (recipes.cover_photo); each deletes only their own.
+    CREATE TABLE IF NOT EXISTS photos (
+      id TEXT PRIMARY KEY,
+      recipe_id TEXT NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+      person TEXT NOT NULL CHECK (person IN ('user1', 'user2')),
+      cooked_id TEXT REFERENCES cooked(id) ON DELETE SET NULL,
+      caption TEXT NOT NULL DEFAULT '' CHECK (length(caption) <= 200),
+      bytes INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS photos_recipe_idx ON photos(recipe_id, created_at);
 
     CREATE INDEX IF NOT EXISTS comments_recipe_idx ON comments(recipe_id, created_at);
     CREATE INDEX IF NOT EXISTS cooked_recipe_idx ON cooked(recipe_id, day);

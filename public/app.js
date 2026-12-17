@@ -382,7 +382,7 @@ function updateSummary(changes) {
 
 function setCurrent(recipe) {
   current = recipe;
-  updateSummary({ ratings: recipe.ratings, favorite: recipe.favorite, lists: recipe.lists,
+  updateSummary({ ratings: recipe.ratings, favorite: recipe.favorite, lists: recipe.lists, photo: recipe.photo,
     cooked: { times: recipe.cooked.length, last: recipe.cooked[0]?.day ?? null } });
   renderRecipe();
 }
@@ -494,6 +494,12 @@ function cookedBlock() {
     const line = make("li");
     line.append(make("strong", "", `${formatDay(entry.day)} · ${nameOf(entry.person)}`));
     if (entry.note) line.append(make("p", "", entry.note));
+    const shots = current.photos.filter((photo) => photo.cookedId === entry.id);
+    if (shots.length) {
+      const strip = make("div", "photo-strip");
+      for (const photo of shots) strip.append(thumbnail(photo));
+      line.append(strip);
+    }
     if (entry.person === me.person) line.append(button("Remove", "text-button", () => removeCooked(entry)));
     list.append(line);
   }
@@ -509,21 +515,165 @@ function cookedBlock() {
     note.rows = 2;
     note.maxLength = 500;
     note.placeholder = "How it went, what you changed (optional)";
+    const pictureLabel = make("label", "file-pick", "📷 Add a photo (optional)");
+    const picture = make("input");
+    picture.type = "file";
+    picture.accept = "image/*";
+    picture.addEventListener("change", () => {
+      pictureLabel.firstChild.textContent = picture.files[0] ? `📷 ${picture.files[0].name}` : "📷 Add a photo (optional)";
+    });
+    pictureLabel.append(picture);
     const submit = make("button", "button", "I made it");
     submit.type = "submit";
-    form.append(day, note, submit);
+    form.append(day, note, pictureLabel, submit);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
+      submit.disabled = true;
       try {
-        setCurrent((await request(`/api/recipes/${encodeURIComponent(current.id)}/cooked`, { method: "POST", body: { day: day.value, note: note.value } })).recipe);
+        let recipe = (await request(`/api/recipes/${encodeURIComponent(current.id)}/cooked`, { method: "POST", body: { day: day.value, note: note.value } })).recipe;
+        if (picture.files[0]) {
+          const entry = recipe.cooked.find((item) => item.person === me.person && item.day === day.value);
+          recipe = await uploadPhoto(picture.files[0], { cooked: entry?.id });
+        }
+        setCurrent(recipe);
       } catch (error) {
         pageError(error);
+      } finally {
+        submit.disabled = false;
       }
     });
     block.append(form);
   }
   return block;
 }
+
+// ---------------------------------------------------------------- photos
+
+// The photo is drawn again at most 2000 px wide or high and saved as JPEG: smaller to send and
+// store, and without the camera's metadata (place, phone).
+async function shrink(file) {
+  const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  const factor = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * factor);
+  canvas.height = Math.round(bitmap.height * factor);
+  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  for (const quality of [0.85, 0.75, 0.6]) {
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+    if (blob && blob.size <= 3.8 * 1024 * 1024) return blob;
+  }
+  throw new Error("This photo is too large, even made smaller.");
+}
+
+async function uploadPhoto(file, { caption = "", cooked } = {}) {
+  let blob;
+  try {
+    blob = await shrink(file);
+  } catch (error) {
+    throw new Error(error.message?.includes("too large") ? error.message : "This file could not be read as a photo.");
+  }
+  const query = new URLSearchParams({ caption });
+  if (cooked) query.set("cooked", cooked);
+  const response = await fetch(`/api/recipes/${encodeURIComponent(current.id)}/photos?${query}`, {
+    method: "POST", credentials: "same-origin", headers: { "Content-Type": "image/jpeg" }, body: blob
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.error ?? `Upload failed (${response.status}).`);
+  return data.recipe;
+}
+
+function thumbnail(photo) {
+  const node = button("", "thumb", () => openPhoto(photo), { "aria-label": photo.caption || "Open the photo" });
+  const image = make("img");
+  image.src = photo.url;
+  image.alt = "";
+  image.loading = "lazy";
+  node.append(image);
+  return node;
+}
+
+function photosBlock() {
+  const block = make("section", "side-block");
+  block.append(make("h2", "", "Photos"));
+  if (current.photos.length) {
+    const grid = make("div", "photo-grid");
+    for (const photo of current.photos) grid.append(thumbnail(photo));
+    block.append(grid);
+  } else {
+    block.append(make("p", "muted", canWrite() ? "Take a picture while cooking: the first one becomes the recipe's picture." : "No photos yet."));
+  }
+  if (canWrite()) {
+    const form = make("form", "stack-form");
+    const pick = make("label", "file-pick", "📷 Choose or take a photo");
+    const file = make("input");
+    file.type = "file";
+    file.accept = "image/*";
+    pick.append(file);
+    const caption = make("input");
+    caption.maxLength = 200;
+    caption.placeholder = "Caption (optional)";
+    caption.setAttribute("aria-label", "Caption");
+    const submit = make("button", "button", "Add the photo");
+    submit.type = "submit";
+    submit.disabled = true;
+    file.addEventListener("change", () => {
+      submit.disabled = !file.files[0];
+      pick.firstChild.textContent = file.files[0] ? `📷 ${file.files[0].name}` : "📷 Choose or take a photo";
+    });
+    form.append(pick, caption, submit);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      submit.disabled = true;
+      submit.textContent = "Sending…";
+      try {
+        setCurrent(await uploadPhoto(file.files[0], { caption: caption.value }));
+      } catch (error) {
+        pageError(error);
+        submit.disabled = false;
+        submit.textContent = "Add the photo";
+      }
+    });
+    block.append(form);
+  }
+  return block;
+}
+
+function openPhoto(photo) {
+  $("photo-full").src = photo.url;
+  $("photo-caption").textContent = photo.caption;
+  $("photo-caption").hidden = !photo.caption;
+  $("photo-meta").textContent = `${nameOf(photo.person)}, ${formatDay(photo.createdAt.slice(0, 10))}${current.cover === photo.id ? " · the recipe's picture" : ""}`;
+  const actions = [];
+  const act = async (call) => {
+    try {
+      setCurrent(await call());
+      $("photo-dialog").close();
+    } catch (error) {
+      $("photo-dialog").close();
+      pageError(error);
+    }
+  };
+  if (canWrite() && current.cover !== photo.id) {
+    actions.push(button("Use as the recipe's picture", "button", () => act(async () =>
+      (await request(`/api/recipes/${encodeURIComponent(current.id)}/cover`, { method: "PUT", body: { photo: photo.id } })).recipe)));
+  }
+  if (photo.person === me.person) {
+    actions.push(button("Caption", "text-button", () => {
+      const value = prompt("Caption", photo.caption);
+      if (value !== null) act(async () => (await request(`/api/photos/${photo.id}`, { method: "PUT", body: { caption: value } })).recipe);
+    }));
+    actions.push(button("Delete", "text-button text-button-danger", () => {
+      if (confirm("Delete this photo?")) act(async () => (await request(`/api/photos/${photo.id}`, { method: "DELETE" })).recipe);
+    }));
+  }
+  actions.push(button("Close", "button button-primary", () => $("photo-dialog").close()));
+  $("photo-actions").replaceChildren(...actions);
+  $("photo-dialog").showModal();
+}
+$("photo-dialog").addEventListener("click", (event) => {
+  if (event.target === $("photo-dialog")) $("photo-dialog").close();
+});
 
 function commentsBlock() {
   const block = make("section", "side-block");
@@ -654,7 +804,7 @@ function renderRecipe() {
   else if (current.origin === "app" && current.createdBy) footer.append(`Written here by ${nameOf(current.createdBy)}.`);
   if (footer.childNodes.length) main.append(footer);
   const side = make("aside", "recipe-side");
-  side.append(cookedBlock(), commentsBlock());
+  side.append(photosBlock(), cookedBlock(), commentsBlock());
   columns.append(main, side);
   page.append(columns);
 }
@@ -1224,12 +1374,16 @@ $("survey-form").addEventListener("submit", async (event) => {
 
 // ---------------------------------------------------------------- names
 
-$("edit-name").addEventListener("click", () => {
-  $("name").value = nameOf(me.person);
+$("edit-name").addEventListener("click", () => askName(false));
+
+// First visit: the name is still "User 1" or "User 2", so ask for one.
+function askName(first) {
+  $("names-note").hidden = !first;
+  $("name").value = first ? "" : nameOf(me.person);
   showMessage($("name-error"), "");
   $("names").showModal();
   $("name").select();
-});
+}
 $("names-cancel").addEventListener("click", () => $("names").close());
 $("names-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -1259,6 +1413,7 @@ async function start() {
     return;
   }
   drawName();
+  if (me.person && /^User [12]$/.test(nameOf(me.person))) askName(true);
   if (!me.person) pageError("Your certificate is not linked to one of the two people: you can look, but not rate, comment or change anything.");
   await route();
 }

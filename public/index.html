@@ -304,6 +304,7 @@
     <dialog class="dialog" id="names" aria-labelledby="names-heading">
       <form id="names-form" autocomplete="off">
         <h2 id="names-heading">Your name</h2>
+        <p class="dialog-note" id="names-note" hidden>What should the app call you? It shows next to your ratings, comments and photos.</p>
         <label><span class="sr-only">Name</span><input id="name" maxlength="40" required></label>
         <p class="form-error" id="name-error" role="alert"></p>
         <div class="form-actions">
@@ -327,6 +328,13 @@
           <button class="button button-primary" id="lists-close" type="button">Done</button>
         </div>
       </div>
+    </dialog>
+
+    <dialog class="dialog photo-dialog" id="photo-dialog" aria-labelledby="photo-caption">
+      <img id="photo-full" alt="">
+      <p id="photo-caption"></p>
+      <p class="muted small" id="photo-meta"></p>
+      <div class="form-actions" id="photo-actions"></div>
     </dialog>
 
     <datalist id="known-cuisines"></datalist>

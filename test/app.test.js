@@ -450,3 +450,59 @@ test("survey: validated; suggestions follow it, with reasons", async (t) => {
   assert.equal(recipe.pairingHint, null);
   assert.match((await call(baseUrl, "/api/recipes/green-curry", alice)).body.recipe.pairingHint.alt, /lassi/);
 });
+
+test("photos: upload, cover, captions and deletes by their owner, files removed", async (t) => {
+  const { baseUrl, repo, server } = await startApp(t);
+  repo.write("pancakes", PANCAKES);
+  repo.commit("first");
+  await sync(baseUrl);
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7), Buffer.from([0xff, 0xd9])]);
+  const upload = (who, query = "", body = jpeg, type = "image/jpeg") => fetch(`${baseUrl}/api/recipes/pancakes/photos${query}`, {
+    method: "POST", headers: { ...who, "Content-Type": type }, body
+  });
+
+  assert.equal((await upload(carol)).status, 403);
+  assert.equal((await upload(bob, "", Buffer.from("not a photo at all, just some text that is long enough to pass the size check......................................"))).status, 400);
+  assert.equal((await upload(bob, "", jpeg, "image/png")).status, 415);
+
+  const cooked = (await call(baseUrl, "/api/recipes/pancakes/cooked", bob, { method: "POST", body: { day: "2027-02-28" } })).body.recipe.cooked[0];
+  assert.equal((await upload(alice, `?cooked=${cooked.id}`)).status, 400);
+  const first = await upload(bob, `?caption=${encodeURIComponent("Golden")}&cooked=${cooked.id}`);
+  assert.equal(first.status, 201);
+  let recipe = (await first.json()).recipe;
+  const [photo] = recipe.photos;
+  assert.equal(photo.caption, "Golden");
+  assert.equal(photo.cookedId, cooked.id);
+  // The first photo of a recipe without a picture becomes its cover, on the list too.
+  assert.equal(recipe.cover, photo.id);
+  assert.equal((await recipes(baseUrl))[0].photo, `/uploads/${photo.id}.jpg`);
+
+  const file = await fetch(`${baseUrl}${photo.url}`);
+  assert.equal(file.status, 200);
+  assert.equal(file.headers.get("content-type"), "image/jpeg");
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()), jpeg);
+  assert.equal((await fetch(`${baseUrl}/uploads/00000000-0000-0000-0000-000000000000.jpg`)).status, 404);
+
+  recipe = (await (await upload(alice)).json()).recipe;
+  const second = recipe.photos.find((entry) => entry.person === "user1");
+  assert.equal(recipe.cover, photo.id);
+  assert.equal((await call(baseUrl, "/api/recipes/pancakes/cover", bob, { method: "PUT", body: { photo: second.id } })).body.recipe.cover, second.id);
+  assert.equal((await call(baseUrl, "/api/recipes/pancakes/cover", bob, { method: "PUT", body: { photo: "nope" } })).status, 400);
+
+  assert.equal((await call(baseUrl, `/api/photos/${second.id}`, bob, { method: "DELETE" })).status, 403);
+  assert.equal((await call(baseUrl, `/api/photos/${second.id}`, bob, { method: "PUT", body: { caption: "x" } })).status, 403);
+  assert.equal((await call(baseUrl, `/api/photos/${photo.id}`, bob, { method: "PUT", body: { caption: "Crisp edges" } })).body.recipe.photos.find((entry) => entry.id === photo.id).caption, "Crisp edges");
+  const deleted = await call(baseUrl, `/api/photos/${second.id}`, alice, { method: "DELETE" });
+  assert.equal(deleted.body.recipe.cover, null);
+  assert.equal((await fetch(`${baseUrl}/uploads/${second.id}.jpg`)).status, 404);
+
+  // Deleting an app recipe removes its photo files.
+  const mine = (await call(baseUrl, "/api/recipes", bob, { method: "POST", body: BREAD })).body.recipe;
+  const added = (await (await fetch(`${baseUrl}/api/recipes/${mine.id}/photos`, { method: "POST", headers: { ...bob, "Content-Type": "image/jpeg" }, body: jpeg })).json()).recipe.photos[0];
+  const { existsSync } = await import("node:fs");
+  const path = join(server.dbPath, "..", "photos", `${added.id}.jpg`);
+  assert.ok(existsSync(path));
+  await call(baseUrl, `/api/recipes/${mine.id}`, bob, { method: "DELETE" });
+  assert.ok(!existsSync(path));
+  assert.match(await (await fetch(`${baseUrl}/metrics`)).text(), /homelab_recipes_photos 1/);
+});

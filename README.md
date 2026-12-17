@@ -37,12 +37,16 @@ private content repository and can also be written in the app.
   out.
 - Per person: a 1 to 5 star rating (the other person's is shown next to it), favorites and named
   lists. Favorites and lists are private; ratings, comments and the "made it" log are shared.
+- Photos taken while cooking, on any recipe or on a "made it" entry, with a caption. The page
+  shrinks each photo to at most 2000 px and re-encodes it as JPEG before sending it, which also
+  drops the camera's metadata (place, phone). The first photo of a recipe without a picture becomes
+  its picture; either person can pick another. Each person captions or deletes only their own.
 - Comments for tweaks and ideas (each person edits or deletes their own), and a "made it" log with
   the day and an optional note.
 - Recipes written or edited in the app. Editing a recipe from the content repository keeps the
   app's copy from then on; "Undo our changes" brings back the repository's version.
 - Signed in by the household client certificate (no passwords). `PEOPLE` names the certificates
-  of user1 and user2, in that order; their names are chosen in the app. Another certificate may
+  of user1 and user2, in that order; their names are chosen in the app (asked at the first visit). Another certificate may
   read but not change anything. Only the admin role sees the details of a failed sync and can
   start one.
 - SQLite with write-ahead logging.
@@ -140,6 +144,9 @@ Run the tests with `npm test`.
 - `GET /api/today`: the day's recipe, drink and ingredient.
 - `GET`/`PUT /api/survey`: both surveys and the choices; `PUT` saves one's own.
 - `GET /api/suggestions?for=user1|user2|both`: sections of recipe ids with their reasons.
+- `POST /api/recipes/:id/photos?caption=&cooked=` (body: a JPEG, `Content-Type: image/jpeg`, 4 MiB
+  at most), `PUT`/`DELETE /api/photos/:id` (one's own), `PUT /api/recipes/:id/cover`
+  (`{ "photo": id | null }`), `GET /uploads/:id.jpg`.
 - `POST /api/sync` (admin): fetch the content repository now.
 - `GET /photos/:id`: a recipe's photo, cached for good (the URL carries its hash).
 
@@ -148,11 +155,11 @@ Refused requests are counted in `homelab_authz_denied_total` (alert AppAuthoriza
 ## Operations
 
 - `GET /healthz` checks the database. `/metrics`: `homelab_recipes_db_up`, database and WAL size,
-  recipes by origin, ratings, comments and dishes made, the content sync
+  recipes by origin, ratings, comments, dishes made, photos and their size, the content sync
   (`homelab_recipes_content_last_success_timestamp_seconds`, `..._syncs_total{result}`,
   `..._invalid`, `..._configured`) and `homelab_authz_denied_total`.
-- The container runs as UID/GID `1000:1000`, listens on port `8080`, keeps the database in `/data`
-  (mount persistent storage there) and the fetched repository in `/work` (scratch space). It needs
+- The container runs as UID/GID `1000:1000`, listens on port `8080`, keeps the database and the
+  uploaded photos (`/data/photos`, or `PHOTOS_DIR`) in `/data` (mount persistent storage there) and the fetched repository in `/work` (scratch space). It needs
   outbound SSH to GitHub. Only Traefik may reach the app port: the identity header is trusted
   because of that network policy (`homelab-app` chart, `identity.enabled`).
 - Logs are JSON: sync results and the ids of folders that could not be read, never comments or
