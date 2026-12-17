@@ -276,6 +276,7 @@ const SORTS = {
 function card(recipe) {
   const link = make("a", "card");
   link.href = `#/r/${encodeURIComponent(recipe.id)}`;
+  link.title = recipe.title;
   const picture = make("div", `card-photo course-${recipe.course}`);
   if (recipe.photo) {
     const image = make("img");
